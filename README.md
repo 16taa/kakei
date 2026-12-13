@@ -20,11 +20,15 @@ Proxmox VE の **LXC コンテナ** や軽量な Linux サーバー上で動か�
 Proxmox VE ホスト上で `whiptail` 対話ウィザード（Default / Advanced Settings）を使って LXC コンテナ作成〜Node.js 22 導入〜Kakei ビルド〜`systemd` 起動まで一括で実行できるスクリプトを同梱しています。  
 ※ **Tailscale 本体のインストール・ログインは行いません**（ただし、後でコンテナ内に Tailscale を導入しやすいよう `/dev/net/tun` 透過設定を自動で追加できます）。
 
-```bash
-# Proxmox VE ホスト（root）のシェルで実行（対話ウィザード起動）：
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/16taa/kakei/main/deploy/proxmox-kakei.sh)"
+**Proxmox VE ホスト（root）のシェルで実行（対話ウィザード起動）：**
 
-# 対話画面なしでデフォルト設定（Debian 12 / 2vCPU / 1GB RAM / 4GB Disk / TUN有効）で作成する場合：
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/16taa/kakei/main/deploy/proxmox-kakei.sh)"
+```
+
+**対話画面なしでデフォルト設定（Debian 12 / 2vCPU / 1GB RAM / 4GB Disk / TUN有効）で作成する場合：**
+
+```bash
 NON_INTERACTIVE=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/16taa/kakei/main/deploy/proxmox-kakei.sh)"
 ```
 
