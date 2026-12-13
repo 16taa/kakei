@@ -12,12 +12,16 @@ import {
 } from '../auth.js';
 import { getJstNowIso, seedDefaultUserData } from '../db.js';
 
-const setupSchema = z.object({
-  email: z.string().trim().email('有効なメールアドレスを入力してください').max(120),
-  displayName: z.string().trim().min(1, '表示名を入力してください').max(60),
-  password: z.string().min(8, 'パスワードは8文字以上にしてください').max(128),
-  includeSampleData: z.boolean().optional().default(true)
-});
+const registerSchema = z
+  .object({
+    email: z.string().trim().email('有効なメールアドレスを入力してください').max(120),
+    accountName: z.string().trim().min(1, 'アカウント名を入力してください').max(60).optional(),
+    displayName: z.string().trim().min(1, 'アカウント名を入力してください').max(60).optional(),
+    password: z.string().min(8, 'パスワードは8文字以上にしてください').max(128)
+  })
+  .refine(d => Boolean(d.accountName || d.displayName), {
+    message: 'アカウント名を入力してください'
+  });
 
 const loginSchema = z.object({
   email: z.string().trim().email('有効なメールアドレスを入力してください'),
@@ -54,21 +58,22 @@ export function createAuthRouter(db: DatabaseSync) {
     });
   });
 
-  router.post('/setup', (req, res) => {
-    const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get() as { cnt?: unknown };
-    if (Number(countRow?.cnt || 0) > 0) {
-      res.status(403).json({ error: '初期アカウントはすでに作成されています。ログインしてください。' });
-      return;
-    }
-
-    const parsed = setupSchema.safeParse(req.body);
+  const handleRegister: express.RequestHandler = (req, res) => {
+    const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || '入力内容を確認してください。' });
       return;
     }
 
     const email = parsed.data.email.toLowerCase();
-    const displayName = parsed.data.displayName;
+    const accountName = (parsed.data.accountName || parsed.data.displayName || '').trim();
+
+    const existing = db.prepare(`SELECT id FROM users WHERE email = ?`).get(email);
+    if (existing) {
+      res.status(409).json({ error: 'このメールアドレスはすでに登録されています。' });
+      return;
+    }
+
     const passwordHash = hashPassword(parsed.data.password);
     const nowIso = getJstNowIso();
 
@@ -77,9 +82,9 @@ export function createAuthRouter(db: DatabaseSync) {
     try {
       const result = db
         .prepare(`INSERT INTO users (email, display_name, password_hash, created_at) VALUES (?, ?, ?, ?)`)
-        .run(email, displayName, passwordHash, nowIso);
+        .run(email, accountName, passwordHash, nowIso);
       userId = Number(result.lastInsertRowid);
-      seedDefaultUserData(db, userId, parsed.data.includeSampleData);
+      seedDefaultUserData(db, userId, false);
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
@@ -93,10 +98,13 @@ export function createAuthRouter(db: DatabaseSync) {
       user: {
         id: userId,
         email,
-        displayName
+        displayName: accountName
       }
     });
-  });
+  };
+
+  router.post('/register', handleRegister);
+  router.post('/setup', handleRegister);
 
   router.post('/login', (req, res) => {
     const parsed = loginSchema.safeParse(req.body);

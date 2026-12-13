@@ -22,7 +22,7 @@ interface HomeViewProps {
   onOpenNew: (type: TxType) => void;
   onEditTx: (tx: Transaction) => void;
   onOpenReceiptScan: () => void;
-  onOpenRakutenImport: () => void;
+  onOpenCsvImport: () => void;
   onBookRecurring: (tpl: RecurringTemplate) => Promise<void>;
   onFilterCategory: (catId: string) => void;
   onGoHistory: () => void;
@@ -37,7 +37,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenNew,
   onEditTx,
   onOpenReceiptScan,
-  onOpenRakutenImport,
+  onOpenCsvImport,
   onBookRecurring,
   onFilterCategory,
   onGoHistory,
@@ -84,8 +84,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button type="button" onClick={onOpenReceiptScan} className="btn-secondary text-xs">
               <Icon name="camera" size={15} /> レシート
             </button>
-            <button type="button" onClick={onOpenRakutenImport} className="btn-secondary text-xs">
-              <Icon name="card" size={15} /> 楽天CSV
+            <button type="button" onClick={onOpenCsvImport} className="btn-secondary text-xs">
+              <Icon name="card" size={15} /> CSV取込
             </button>
           </div>
         </div>
@@ -133,13 +133,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
           />
 
           <section className="surface-card stack-sm" style={{ padding: 20 }}>
-            <div>
-              <h2 className="text-base font-semibold" style={{ margin: 0 }}>
-                固定費・定期収支
-              </h2>
-              <p className="text-xs text-muted" style={{ margin: '2px 0 0' }}>
-                ワンタップで{formatShortMonth(activeMonth)}分に反映
-              </p>
+            <div className="row-between">
+              <div>
+                <h2 className="text-base font-semibold" style={{ margin: 0 }}>
+                  固定費・定期収支
+                </h2>
+                <p className="text-xs text-muted" style={{ margin: '2px 0 0' }}>
+                  ワンタップで{formatShortMonth(activeMonth)}分に反映
+                </p>
+              </div>
+              <button type="button" onClick={onGoAnalytics} className="btn-ghost text-xs font-semibold">
+                編集・管理
+              </button>
             </div>
 
             {recurringTemplates.length === 0 ? (

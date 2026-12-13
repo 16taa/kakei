@@ -16,7 +16,7 @@ interface SettingsViewProps {
   onSyncNow: () => Promise<void>;
   onUpdateGemini: (payload: { apiKey?: string | null; model?: string }) => Promise<void>;
   onOpenReceiptScan: () => void;
-  onOpenRakutenImport: () => void;
+  onOpenCsvImport: () => void;
   onLogout: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -35,7 +35,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSyncNow,
   onUpdateGemini,
   onOpenReceiptScan,
-  onOpenRakutenImport,
+  onOpenCsvImport,
   onLogout,
   onToast
 }) => {
@@ -278,8 +278,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button type="button" onClick={onOpenReceiptScan} className="btn-secondary text-xs">
               <Icon name="camera" size={15} /> レシート読込
             </button>
-            <button type="button" onClick={onOpenRakutenImport} className="btn-secondary text-xs">
-              <Icon name="card" size={15} /> 楽天カードCSV取込
+            <button type="button" onClick={onOpenCsvImport} className="btn-secondary text-xs">
+              <Icon name="card" size={15} /> CSVインポート
             </button>
             <a href="/api/export/csv" download className="btn-secondary text-xs" style={{ textDecoration: 'none' }}>
               <Icon name="download" size={15} /> CSVエクスポート

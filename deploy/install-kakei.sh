@@ -6,6 +6,10 @@
 
 set -Eeuo pipefail
 
+export LC_ALL=C.UTF-8
+export LANG=C.UTF-8
+unset LANGUAGE || true
+
 APP_DIR="${APP_DIR:-/opt/kakei}"
 APP_USER="${APP_USER:-kakei}"
 APP_PORT="${APP_PORT:-3000}"
@@ -101,7 +105,7 @@ if [[ -f "${SOURCE_ARCHIVE}" ]]; then
 elif [[ -n "${REPO_URL}" ]]; then
   if [[ -d "${APP_DIR}/.git" ]]; then
     msg_info "Git リポジトリを更新しています..."
-    git -C "${APP_DIR}" pull --ff-only
+    git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" pull --ff-only
   else
     msg_info "Git リポジトリをクローンしています..."
     tmp_clone="$(mktemp -d /tmp/kakei-clone-XXXXXX)"
@@ -112,7 +116,7 @@ elif [[ -n "${REPO_URL}" ]]; then
   msg_ok "ソースコード取得完了"
 elif [[ "${MODE}" == "update" && -d "${APP_DIR}/.git" ]]; then
   msg_info "Git リポジトリから最新版を取得しています..."
-  git -C "${APP_DIR}" pull --ff-only
+  git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" pull --ff-only
   msg_ok "ソースコード更新完了"
 elif [[ ! -f "${APP_DIR}/package.json" ]]; then
   msg_error "ソースコードが見つかりません (${SOURCE_ARCHIVE} または REPO_URL が必要です)。"

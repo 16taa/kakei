@@ -4,6 +4,7 @@ import type { CategoryRow } from './db.js';
 export interface ParsedRakutenItem {
   rowIndex: number;
   date: string;
+  originalDate: string;
   type: 'expense' | 'income';
   categoryId: string;
   amount: number;
@@ -159,9 +160,11 @@ export function parseRakutenCsv(
 
   for (let i = 0; i < Math.min(rows.length, 20); i++) {
     const normalizedRow = rows[i].map(cell => cell.replace(/\s+/g, '').normalize('NFKC'));
-    const hasDate = normalizedRow.some(c => c.includes('利用日'));
-    const hasMerchantOrAmount = normalizedRow.some(
-      c => c.includes('利用店名') || c.includes('利用金額') || c.includes('支払総額')
+    const hasDate = normalizedRow.some(c => /(利用日|ご利用日|取引日|決済日|購入日|日付)/.test(c));
+    const hasMerchantOrAmount = normalizedRow.some(c =>
+      /(利用店名|ご利用店名|ご利用先|利用先|店名|摘要|内容|メモ|商品名|利用金額|ご利用金額|支払金額|お支払金額|支払総額|当月支払金額|金額|支出|出金)/.test(
+        c
+      )
     );
     if (hasDate && hasMerchantOrAmount) {
       headerIdx = i;
@@ -170,22 +173,44 @@ export function parseRakutenCsv(
     }
   }
 
-  if (headerIdx === -1) {
-    throw new Error('楽天カード明細CSVのヘッダー（利用日・利用店名・利用金額）が見つかりませんでした。');
+  let startRow = 0;
+  let colDate = -1;
+  let colMerchant = -1;
+  let colAmount = -1;
+
+  if (headerIdx !== -1) {
+    startRow = headerIdx + 1;
+    colDate = headers.findIndex(h => /(利用日|ご利用日|取引日|決済日|購入日|日付)/.test(h));
+    colMerchant = headers.findIndex(h => /(利用店名|ご利用店名|ご利用先|利用先|店名|摘要|内容|メモ|商品名)/.test(h));
+    colAmount = (() => {
+      const exact = headers.findIndex(h => /^(利用金額|ご利用金額|支払金額|お支払金額|利用額|金額)$/.test(h));
+      if (exact !== -1) return exact;
+      const partial = headers.findIndex(h => /(利用金額|ご利用金額|支払金額|お支払金額|支払総額|当月支払金額|請求金額)/.test(h));
+      if (partial !== -1) return partial;
+      return headers.findIndex(h => /(金額|支出|出金)/.test(h));
+    })();
+  } else {
+    // Support headerless CSVs (e.g., SMBC Vpass: YYYY/MM/DD,Merchant,Amount,...)
+    for (let i = 0; i < Math.min(rows.length, 20); i++) {
+      const r = rows[i];
+      if (!r || r.length < 3) continue;
+      if (normalizeDate(r[0] || '') && (r[1] || '').trim() !== '') {
+        for (let c = 2; c < r.length; c++) {
+          if (parseAmount(r[c] || '') !== null) {
+            startRow = i;
+            colDate = 0;
+            colMerchant = 1;
+            colAmount = c;
+            break;
+          }
+        }
+        if (colAmount !== -1) break;
+      }
+    }
   }
 
-  const colDate = headers.findIndex(h => h.includes('利用日'));
-  const colMerchant = headers.findIndex(h => h.includes('利用店名') || h.includes('店名') || h.includes('商品名'));
-  const colAmount = (() => {
-    const exact = headers.findIndex(h => h === '利用金額');
-    if (exact !== -1) return exact;
-    const partial = headers.findIndex(h => h.includes('利用金額'));
-    if (partial !== -1) return partial;
-    return headers.findIndex(h => h.includes('支払総額') || h.includes('当月支払金額'));
-  })();
-
   if (colDate === -1 || colAmount === -1) {
-    throw new Error('CSVから「利用日」または「利用金額」列を特定できませんでした。');
+    throw new Error('明細CSVの列（日付・店名・金額）を特定できませんでした。');
   }
 
   const validExpenseIds = new Set(categories.filter(c => c.type === 'expense').map(c => c.id));
@@ -195,7 +220,7 @@ export function parseRakutenCsv(
   const occurrenceCounter = new Map<string, number>();
   const items: ParsedRakutenItem[] = [];
 
-  for (let r = headerIdx + 1; r < rows.length; r++) {
+  for (let r = startRow; r < rows.length; r++) {
     const row = rows[r];
     if (!row || row.length === 0) continue;
     const date = normalizeDate(row[colDate] || '');
@@ -204,8 +229,8 @@ export function parseRakutenCsv(
     const parsedAmount = parseAmount(row[colAmount] || '');
     if (parsedAmount === null || parsedAmount === 0) continue;
 
-    const rawMerchant = colMerchant !== -1 ? (row[colMerchant] || '').trim() : '楽天カード利用';
-    const normalizedMerchant = (rawMerchant || '楽天カード利用').replace(/\s+/g, ' ').trim().normalize('NFKC');
+    const rawMerchant = colMerchant !== -1 ? (row[colMerchant] || '').trim() : '明細利用';
+    const normalizedMerchant = (rawMerchant || '明細利用').replace(/\s+/g, ' ').trim().normalize('NFKC');
 
     const type: 'expense' | 'income' = parsedAmount < 0 ? 'income' : 'expense';
     const amount = Math.abs(parsedAmount);
@@ -222,6 +247,7 @@ export function parseRakutenCsv(
     items.push({
       rowIndex: r + 1,
       date,
+      originalDate: date,
       type,
       categoryId,
       amount,

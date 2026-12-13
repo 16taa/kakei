@@ -1,10 +1,10 @@
 import type {
   BootstrapResponse,
   Category,
+  CsvPreviewItem,
+  CsvPreviewResponse,
   GeminiSettings,
   PaymentMethodId,
-  RakutenPreviewItem,
-  RakutenPreviewResponse,
   ReceiptScanResult,
   RecurringTemplate,
   SessionInfo,
@@ -49,8 +49,8 @@ export const api = {
   authStatus() {
     return request<{ initialized: boolean; authenticated: boolean; user?: UserInfo }>('/api/auth/status');
   },
-  setup(payload: { email: string; displayName: string; password: string; includeSampleData: boolean }) {
-    return request<{ user: UserInfo }>('/api/auth/setup', {
+  register(payload: { email: string; accountName: string; password: string }) {
+    return request<{ user: UserInfo }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -88,7 +88,7 @@ export const api = {
     amount: number;
     paymentMethod: PaymentMethodId;
     memo: string;
-    source?: 'manual' | 'receipt' | 'rakuten_csv' | 'recurring';
+    source?: 'manual' | 'receipt' | 'csv_import' | 'rakuten_csv' | 'recurring';
   }) {
     return request<{ transaction: Transaction }>('/api/transactions', {
       method: 'POST',
@@ -139,6 +139,22 @@ export const api = {
       body: JSON.stringify(payload)
     });
   },
+  updateRecurring(
+    id: string,
+    payload: {
+      type: TxType;
+      categoryId: string;
+      amount: number;
+      paymentMethod: PaymentMethodId;
+      memo: string;
+      dayOfMonth: number;
+    }
+  ) {
+    return request<{ recurringTemplate: RecurringTemplate }>(`/api/recurring/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
   deleteRecurring(id: string) {
     return request<{ ok: boolean }>(`/api/recurring/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
@@ -154,15 +170,15 @@ export const api = {
       body: JSON.stringify(payload)
     });
   },
-  previewRakutenCsv(payload: { filename: string; contentBase64: string }) {
-    return request<RakutenPreviewResponse>('/api/import/rakuten/preview', {
+  previewCsv(payload: { filename: string; contentBase64: string }) {
+    return request<CsvPreviewResponse>('/api/import/csv/preview', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
   },
-  commitRakutenCsv(items: RakutenPreviewItem[]) {
+  commitCsv(items: CsvPreviewItem[]) {
     return request<{ insertedCount: number; skippedCount: number; transactions: Transaction[] }>(
-      '/api/import/rakuten/commit',
+      '/api/import/csv/commit',
       {
         method: 'POST',
         body: JSON.stringify({ items })

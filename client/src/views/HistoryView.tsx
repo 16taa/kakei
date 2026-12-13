@@ -13,12 +13,14 @@ import {
   sourceLabel
 } from '../utils';
 import { Icon } from '../components/Icons';
+import { MonthYearPicker } from '../components/MonthYearPicker';
 
 interface HistoryViewProps {
   activeMonth: string;
   categories: Category[];
   transactions: Transaction[];
   initialCategoryFilter: string;
+  onChangeMonth: (ym: string) => void;
   onClearInitialFilter: () => void;
   onEditTx: (tx: Transaction) => void;
   onOpenNewForDate: (date: string) => void;
@@ -29,6 +31,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   categories,
   transactions,
   initialCategoryFilter,
+  onChangeMonth,
   onClearInitialFilter,
   onEditTx,
   onOpenNewForDate
@@ -282,6 +285,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       ) : (
         <>
           <section className="surface-card stack-sm" style={{ padding: 18 }}>
+            <div className="row-between" style={{ flexWrap: 'wrap', paddingBottom: 4 }}>
+              <MonthYearPicker activeMonth={activeMonth} onChangeMonth={onChangeMonth} align="left" compact />
+              <span className="text-xs text-muted">日付をタップして詳細を表示</span>
+            </div>
             <div className="calendar-grid">
               {['日', '月', '火', '水', '木', '金', '土'].map((w, idx) => (
                 <div

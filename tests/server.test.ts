@@ -111,11 +111,21 @@ test('Rakuten CSV parser handles Shift-JIS half-width katakana, UTF-8 BOM, refun
   assert.equal(resUtf8.encoding, 'utf-8');
   assert.equal(resUtf8.items[0].categoryId, 'hobby');
   assert.equal(resUtf8.items[0].amount, 1490);
+  assert.equal(resUtf8.items[0].originalDate, '2026-12-05');
+
+  // Headerless 3-column CSV (e.g. Vpass / bank style) + blank merchant fallback
+  const headerlessCsv = Buffer.from('2026/12/15,AMAZON.CO.JP,1980\n2026/12/16,,500\n', 'utf-8');
+  const resHeaderless = parseRakutenCsv(headerlessCsv, new Set(), categories);
+  assert.equal(resHeaderless.totalRows, 2);
+  assert.equal(resHeaderless.items[0].date, '2026-12-15');
+  assert.equal(resHeaderless.items[0].memo, 'AMAZON.CO.JP');
+  assert.equal(resHeaderless.items[0].amount, 1980);
+  assert.equal(resHeaderless.items[1].memo, '明細利用');
 
   db.close();
 });
 
-test('Full backend API: setup, auth, adaptive Secure cookie, CRUD, Rakuten commit, and Gemini scan', async () => {
+test('Full backend API: multi-account auth, adaptive Secure cookie, CRUD, recurring update, CSV billing-date commit, and Gemini scan', async () => {
   const srv = await startTestServer();
   try {
     // 1. Auth status initially uninitialized
@@ -123,33 +133,45 @@ test('Full backend API: setup, auth, adaptive Secure cookie, CRUD, Rakuten commi
     assert.equal(status0.initialized, false);
     assert.equal(status0.authenticated, false);
 
-    // 2. Owner setup over plain HTTP (no Secure flag) and check second setup blocked
-    const setupRes = await fetch(`${srv.baseUrl}/api/auth/setup`, {
+    // 2. First account registration over plain HTTP (no Secure flag, no sample transactions)
+    const regRes1 = await fetch(`${srv.baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'owner@kakei.local',
-        displayName: 'Owner',
-        password: 'strongpassword123',
-        includeSampleData: true
+        accountName: 'Owner',
+        password: 'strongpassword123'
       })
     });
-    assert.equal(setupRes.status, 201);
-    const setCookiePlain = setupRes.headers.get('set-cookie');
+    assert.equal(regRes1.status, 201);
+    const setCookiePlain = regRes1.headers.get('set-cookie');
     assert.ok(setCookiePlain && !setCookiePlain.includes('Secure'), 'Plain HTTP should not mark cookie Secure');
     const cookie1 = extractCookie(setCookiePlain);
 
-    // Second setup must be rejected with 403
-    const setup2 = await fetch(`${srv.baseUrl}/api/auth/setup`, {
+    // Duplicate email must be rejected with 409
+    const dupReg = await fetch(`${srv.baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: 'hacker@kakei.local',
-        displayName: 'Bad',
+        email: 'owner@kakei.local',
+        accountName: 'Duplicate',
         password: 'password1234'
       })
     });
-    assert.equal(setup2.status, 403);
+    assert.equal(dupReg.status, 409);
+
+    // 2b. Second independent account registration must succeed with isolated empty transactions
+    const regRes2 = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'partner@kakei.local',
+        accountName: 'Partner',
+        password: 'partnerpassword123'
+      })
+    });
+    assert.equal(regRes2.status, 201);
+    const partnerCookie = extractCookie(regRes2.headers.get('set-cookie'));
 
     // 3. Login behind Tailscale Serve (X-Forwarded-Proto: https -> Secure flag must be set)
     const badLogin = await fetch(`${srv.baseUrl}/api/auth/login`, {
@@ -181,12 +203,37 @@ test('Full backend API: setup, auth, adaptive Secure cookie, CRUD, Rakuten commi
     const iphoneSession = sessRes.sessions.find(s => s.deviceLabel.includes('iPhone'));
     assert.ok(iphoneSession && !iphoneSession.isCurrent);
 
-    // 5. Bootstrap & CRUD + cross-session sync check
+    // 5. Bootstrap (no sample transactions) & CRUD + cross-session sync & multi-account isolation
     const boot1 = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: cookie1 } }).then(
-      r => r.json() as Promise<{ transactions: Array<{ id: string; memo: string }>; settings: { geminiConfigured: boolean } }>
+      r =>
+        r.json() as Promise<{
+          transactions: Array<{ id: string; memo: string }>;
+          recurringTemplates: Array<{ id: string; amount: number; dayOfMonth: number; memo: string; categoryId: string; type: string; paymentMethod: string }>;
+          settings: { geminiConfigured: boolean };
+        }>
     );
-    assert.ok(boot1.transactions.length > 5);
+    assert.equal(boot1.transactions.length, 0);
+    assert.ok(boot1.recurringTemplates.length >= 1);
     assert.equal(boot1.settings.geminiConfigured, false);
+
+    // Update recurring template (amount & dayOfMonth)
+    const targetRec = boot1.recurringTemplates[0];
+    const recPutRes = await fetch(`${srv.baseUrl}/api/recurring/${encodeURIComponent(targetRec.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({
+        type: targetRec.type,
+        categoryId: targetRec.categoryId,
+        amount: 65000,
+        paymentMethod: targetRec.paymentMethod,
+        memo: `${targetRec.memo}更新`,
+        dayOfMonth: 28
+      })
+    });
+    assert.equal(recPutRes.status, 200);
+    const recPutJson = (await recPutRes.json()) as { recurringTemplate: { amount: number; dayOfMonth: number; memo: string } };
+    assert.equal(recPutJson.recurringTemplate.amount, 65000);
+    assert.equal(recPutJson.recurringTemplate.dayOfMonth, 28);
 
     const createTx = await fetch(`${srv.baseUrl}/api/transactions`, {
       method: 'POST',
@@ -202,30 +249,52 @@ test('Full backend API: setup, auth, adaptive Secure cookie, CRUD, Rakuten commi
     });
     assert.equal(createTx.status, 201);
 
-    // Verify cookie2 (device 2) immediately sees the new transaction
+    // Verify cookie2 (device 2) immediately sees the new transaction, while partner account remains isolated
     const boot2 = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: cookie2 } }).then(
       r => r.json() as Promise<{ transactions: Array<{ id: string; memo: string }> }>
     );
     assert.ok(boot2.transactions.some(t => t.memo === '同期テスト購入'));
 
-    // 6. Rakuten CSV Preview + Commit + Duplicate skip
+    const partnerBoot = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: partnerCookie } }).then(
+      r => r.json() as Promise<{ transactions: Array<{ id: string; memo: string }> }>
+    );
+    assert.equal(partnerBoot.transactions.length, 0);
+
+    // 6. Generic CSV Preview + Shifted Billing Date Commit + Duplicate skip
     const csvB64 = buildShiftJisRakutenCsvBytes().toString('base64');
-    const previewRes = await fetch(`${srv.baseUrl}/api/import/rakuten/preview`, {
+    const previewRes = await fetch(`${srv.baseUrl}/api/import/csv/preview`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
-      body: JSON.stringify({ filename: 'rakuten.csv', contentBase64: csvB64 })
-    }).then(r => r.json() as Promise<{ items: Array<{ importHash: string }> }>);
+      body: JSON.stringify({ filename: 'statement.csv', contentBase64: csvB64 })
+    }).then(r => r.json() as Promise<{ items: Array<{ date: string; originalDate: string; importHash: string; memo: string }> }>);
     assert.equal(previewRes.items.length, 4);
 
-    const commit1 = await fetch(`${srv.baseUrl}/api/import/rakuten/commit`, {
+    // Shift item billing dates to next month while keeping importHash tied to originalDate
+    const shiftedItems = previewRes.items.map((item, idx) => ({
+      ...item,
+      date: idx === 0 ? '2027-01-27' : '2027-01-15',
+      memo: `${item.memo} (利用日: 12/10)`
+    }));
+
+    const commit1 = await fetch(`${srv.baseUrl}/api/import/csv/commit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
-      body: JSON.stringify({ items: previewRes.items })
-    }).then(r => r.json() as Promise<{ insertedCount: number; skippedCount: number }>);
+      body: JSON.stringify({ items: shiftedItems })
+    }).then(r => r.json() as Promise<{ insertedCount: number; skippedCount: number; transactions: Array<{ date: string; source: string }> }>);
     assert.equal(commit1.insertedCount, 4);
     assert.equal(commit1.skippedCount, 0);
+    assert.equal(commit1.transactions[0].date, '2027-01-27');
+    assert.equal(commit1.transactions[0].source, 'csv_import');
 
-    const commit2 = await fetch(`${srv.baseUrl}/api/import/rakuten/commit`, {
+    // Re-previewing and re-committing the unmodified CSV must still detect all 4 as duplicates
+    const previewAgain = await fetch(`${srv.baseUrl}/api/import/csv/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ filename: 'statement.csv', contentBase64: csvB64 })
+    }).then(r => r.json() as Promise<{ duplicateCount: number; items: Array<{ isDuplicate: boolean; importHash: string }> }>);
+    assert.equal(previewAgain.duplicateCount, 4);
+
+    const commit2 = await fetch(`${srv.baseUrl}/api/import/csv/commit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
       body: JSON.stringify({ items: previewRes.items })

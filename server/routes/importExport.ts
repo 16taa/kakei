@@ -45,7 +45,7 @@ export function createImportExportRouter(db: DatabaseSync) {
   const router = express.Router();
   router.use(requireAuth(db));
 
-  router.post('/import/rakuten/preview', (req, res) => {
+  const handlePreview: express.RequestHandler = (req, res) => {
     const auth = req.auth!;
     const parsed = previewSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -70,12 +70,12 @@ export function createImportExportRouter(db: DatabaseSync) {
       const result = parseRakutenCsv(buffer, existingHashes, categories);
       res.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '楽天CSVの解析に失敗しました。';
+      const msg = err instanceof Error ? err.message : 'CSVの解析に失敗しました。';
       res.status(400).json({ error: msg });
     }
-  });
+  };
 
-  router.post('/import/rakuten/commit', (req, res) => {
+  const handleCommit: express.RequestHandler = (req, res) => {
     const auth = req.auth!;
     const parsed = commitSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -91,7 +91,7 @@ export function createImportExportRouter(db: DatabaseSync) {
       INSERT OR IGNORE INTO transactions (
         id, user_id, date, type, category_id, amount, payment_method, memo, source, recurring_id, import_hash, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'rakuten_csv', NULL, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'csv_import', NULL, ?, ?, ?)
     `);
 
     let insertedCount = 0;
@@ -128,7 +128,12 @@ export function createImportExportRouter(db: DatabaseSync) {
       skippedCount,
       transactions: getTransactionsForUser(db, auth.userId)
     });
-  });
+  };
+
+  router.post('/import/csv/preview', handlePreview);
+  router.post('/import/csv/commit', handleCommit);
+  router.post('/import/rakuten/preview', handlePreview);
+  router.post('/import/rakuten/commit', handleCommit);
 
   router.get('/export/csv', (req, res) => {
     const auth = req.auth!;

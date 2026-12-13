@@ -468,23 +468,23 @@ if [[ "${SOURCE_MODE}" == "local" ]]; then
   pct push "${CTID}" "${TMP_TAR}" /tmp/kakei-source.tar.gz
   pct push "${CTID}" "${SCRIPT_DIR}/install-kakei.sh" /tmp/install-kakei.sh
   msg_ok "ソースコード転送完了"
-  pct exec "${CTID}" -- env APP_PORT="${APP_PORT}" APP_HOST="${APP_HOST}" bash /tmp/install-kakei.sh
+  pct exec "${CTID}" -- env LC_ALL=C.UTF-8 LANG=C.UTF-8 APP_PORT="${APP_PORT}" APP_HOST="${APP_HOST}" bash /tmp/install-kakei.sh
 elif [[ "${SOURCE_MODE}" == "tar" ]]; then
   msg_info "指定アーカイブをコンテナへ転送しています..."
   pct push "${CTID}" "${SOURCE_TAR}" /tmp/kakei-source.tar.gz
   if [[ -n "${SCRIPT_DIR}" && -f "${SCRIPT_DIR}/install-kakei.sh" ]]; then
     pct push "${CTID}" "${SCRIPT_DIR}/install-kakei.sh" /tmp/install-kakei.sh
-    pct exec "${CTID}" -- env APP_PORT="${APP_PORT}" APP_HOST="${APP_HOST}" bash /tmp/install-kakei.sh
+    pct exec "${CTID}" -- env LC_ALL=C.UTF-8 LANG=C.UTF-8 APP_PORT="${APP_PORT}" APP_HOST="${APP_HOST}" bash /tmp/install-kakei.sh
   else
-    pct exec "${CTID}" -- bash -c "mkdir -p /tmp/kakei-boot && tar -xzf /tmp/kakei-source.tar.gz -C /tmp/kakei-boot && APP_PORT='${APP_PORT}' APP_HOST='${APP_HOST}' bash /tmp/kakei-boot/deploy/install-kakei.sh && rm -rf /tmp/kakei-boot"
+    pct exec "${CTID}" -- env LC_ALL=C.UTF-8 LANG=C.UTF-8 bash -c "mkdir -p /tmp/kakei-boot && tar -xzf /tmp/kakei-source.tar.gz -C /tmp/kakei-boot && APP_PORT='${APP_PORT}' APP_HOST='${APP_HOST}' bash /tmp/kakei-boot/deploy/install-kakei.sh && rm -rf /tmp/kakei-boot"
   fi
 else
   msg_info "Git リポジトリからセットアップを実行します: ${REPO_URL}"
   if [[ -n "${SCRIPT_DIR}" && -f "${SCRIPT_DIR}/install-kakei.sh" ]]; then
     pct push "${CTID}" "${SCRIPT_DIR}/install-kakei.sh" /tmp/install-kakei.sh
-    pct exec "${CTID}" -- env APP_PORT="${APP_PORT}" APP_HOST="${APP_HOST}" REPO_URL="${REPO_URL}" bash /tmp/install-kakei.sh
+    pct exec "${CTID}" -- env LC_ALL=C.UTF-8 LANG=C.UTF-8 APP_PORT="${APP_PORT}" APP_HOST="${APP_HOST}" REPO_URL="${REPO_URL}" bash /tmp/install-kakei.sh
   else
-    pct exec "${CTID}" -- bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates >/dev/null && rm -rf /tmp/kakei-boot && git clone '${REPO_URL}' /tmp/kakei-boot && APP_PORT='${APP_PORT}' APP_HOST='${APP_HOST}' REPO_URL='${REPO_URL}' bash /tmp/kakei-boot/deploy/install-kakei.sh && rm -rf /tmp/kakei-boot"
+    pct exec "${CTID}" -- env LC_ALL=C.UTF-8 LANG=C.UTF-8 bash -c "DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates >/dev/null && rm -rf /tmp/kakei-boot && git clone '${REPO_URL}' /tmp/kakei-boot && APP_PORT='${APP_PORT}' APP_HOST='${APP_HOST}' REPO_URL='${REPO_URL}' bash /tmp/kakei-boot/deploy/install-kakei.sh && rm -rf /tmp/kakei-boot"
   fi
 fi
 

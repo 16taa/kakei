@@ -11,7 +11,7 @@ export interface EntryDraft {
   date: string;
   paymentMethod: PaymentMethodId;
   memo: string;
-  source: 'manual' | 'receipt' | 'rakuten_csv' | 'recurring';
+  source: 'manual' | 'receipt' | 'csv_import' | 'rakuten_csv' | 'recurring';
 }
 
 interface EntrySheetProps {
@@ -28,7 +28,7 @@ interface EntrySheetProps {
     date: string;
     paymentMethod: PaymentMethodId;
     memo: string;
-    source: 'manual' | 'receipt' | 'rakuten_csv' | 'recurring';
+    source: 'manual' | 'receipt' | 'csv_import' | 'rakuten_csv' | 'recurring';
   }) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }

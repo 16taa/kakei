@@ -19,7 +19,7 @@ const txSchema = z.object({
   amount: z.number().int().positive('金額は1円以上の整数にしてください').max(100_000_000),
   paymentMethod: z.enum(['card', 'paypay', 'ic', 'bank', 'cash']),
   memo: z.string().max(160).optional().default(''),
-  source: z.enum(['manual', 'receipt', 'rakuten_csv', 'recurring']).optional().default('manual'),
+  source: z.enum(['manual', 'receipt', 'csv_import', 'rakuten_csv', 'recurring']).optional().default('manual'),
   recurringId: z.string().max(80).nullable().optional().default(null)
 });
 
@@ -261,6 +261,52 @@ export function createDataRouter(db: DatabaseSync) {
     `).run(id, auth.userId, d.type, d.categoryId, d.amount, d.paymentMethod, d.memo, d.dayOfMonth);
 
     res.status(201).json({
+      recurringTemplate: {
+        id,
+        userId: auth.userId,
+        type: d.type,
+        categoryId: d.categoryId,
+        amount: d.amount,
+        paymentMethod: d.paymentMethod,
+        memo: d.memo,
+        dayOfMonth: d.dayOfMonth,
+        active: 1
+      }
+    });
+  });
+
+  router.put('/recurring/:id', (req, res) => {
+    const auth = req.auth!;
+    const id = String(req.params.id || '');
+    const parsed = recurringCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || '入力内容を確認してください。' });
+      return;
+    }
+
+    const d = parsed.data;
+    const catExists = db
+      .prepare(`SELECT id FROM categories WHERE user_id = ? AND id = ?`)
+      .get(auth.userId, d.categoryId);
+    if (!catExists) {
+      res.status(400).json({ error: '指定されたカテゴリが見つかりません。' });
+      return;
+    }
+
+    const info = db
+      .prepare(`
+        UPDATE recurring_templates
+        SET type = ?, category_id = ?, amount = ?, payment_method = ?, memo = ?, day_of_month = ?
+        WHERE id = ? AND user_id = ? AND active = 1
+      `)
+      .run(d.type, d.categoryId, d.amount, d.paymentMethod, d.memo, d.dayOfMonth, id, auth.userId);
+
+    if (info.changes === 0) {
+      res.status(404).json({ error: '固定費テンプレートが見つかりません。' });
+      return;
+    }
+
+    res.json({
       recurringTemplate: {
         id,
         userId: auth.userId,

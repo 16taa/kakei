@@ -26,6 +26,17 @@ interface AnalyticsViewProps {
     memo: string;
     dayOfMonth: number;
   }) => Promise<void>;
+  onUpdateRecurring: (
+    id: string,
+    payload: {
+      type: TxType;
+      categoryId: string;
+      amount: number;
+      paymentMethod: PaymentMethodId;
+      memo: string;
+      dayOfMonth: number;
+    }
+  ) => Promise<void>;
   onDeleteRecurring: (id: string) => Promise<void>;
 }
 
@@ -37,6 +48,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   onUpdateBudget,
   onCreateCategory,
   onCreateRecurring,
+  onUpdateRecurring,
   onDeleteRecurring
 }) => {
   const [editingCat, setEditingCat] = useState<string | null>(null);
@@ -53,6 +65,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [recAmount, setRecAmount] = useState('');
   const [recPay, setRecPay] = useState<PaymentMethodId>('card');
   const [recDay, setRecDay] = useState('25');
+
+  const [editingRecId, setEditingRecId] = useState<string | null>(null);
+  const [editRecType, setEditRecType] = useState<TxType>('expense');
+  const [editRecCat, setEditRecCat] = useState('fixed');
+  const [editRecMemo, setEditRecMemo] = useState('');
+  const [editRecAmount, setEditRecAmount] = useState('');
+  const [editRecPay, setEditRecPay] = useState<PaymentMethodId>('card');
+  const [editRecDay, setEditRecDay] = useState('25');
+  const [savingRec, setSavingRec] = useState(false);
 
   const summary = summarizeMonth(transactions, activeMonth);
   const expenseCats = categories.filter(c => c.type === 'expense');
@@ -93,6 +114,38 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     setRecMemo('');
     setRecAmount('');
     setShowAddRec(false);
+  };
+
+  const startEditRec = (tpl: RecurringTemplate) => {
+    setEditingRecId(tpl.id);
+    setEditRecType(tpl.type);
+    setEditRecCat(tpl.categoryId);
+    setEditRecMemo(tpl.memo);
+    setEditRecAmount(String(tpl.amount));
+    setEditRecPay(tpl.paymentMethod);
+    setEditRecDay(String(tpl.dayOfMonth));
+  };
+
+  const handleEditRecSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRecId) return;
+    const amount = Math.round(Number(editRecAmount) || 0);
+    const day = Math.min(31, Math.max(1, Math.round(Number(editRecDay) || 1)));
+    if (!editRecMemo.trim() || amount <= 0) return;
+    setSavingRec(true);
+    try {
+      await onUpdateRecurring(editingRecId, {
+        type: editRecType,
+        categoryId: editRecCat,
+        amount,
+        paymentMethod: editRecPay,
+        memo: editRecMemo.trim(),
+        dayOfMonth: day
+      });
+      setEditingRecId(null);
+    } finally {
+      setSavingRec(false);
+    }
   };
 
   return (
@@ -325,28 +378,149 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         <div className="stack-xs">
           {recurringTemplates.map(tpl => {
             const cat = findCategory(categories, tpl.categoryId);
+            const isEditing = editingRecId === tpl.id;
+            if (isEditing) {
+              return (
+                <form
+                  key={tpl.id}
+                  onSubmit={e => void handleEditRecSubmit(e)}
+                  className="surface-subtle stack-sm"
+                  style={{ padding: 14 }}
+                >
+                  <div className="row-wrap">
+                    <div className="seg-control">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditRecType('expense');
+                          const firstExp = categories.find(c => c.type === 'expense')?.id || 'fixed';
+                          if (categories.find(c => c.id === editRecCat)?.type !== 'expense') {
+                            setEditRecCat(firstExp);
+                          }
+                        }}
+                        className={`seg-btn ${editRecType === 'expense' ? 'is-active' : ''}`}
+                      >
+                        支出
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditRecType('income');
+                          const firstInc = categories.find(c => c.type === 'income')?.id || 'salary';
+                          if (categories.find(c => c.id === editRecCat)?.type !== 'income') {
+                            setEditRecCat(firstInc);
+                          }
+                        }}
+                        className={`seg-btn ${editRecType === 'income' ? 'is-active' : ''}`}
+                      >
+                        収入
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      value={editRecMemo}
+                      onChange={e => setEditRecMemo(e.target.value)}
+                      placeholder="項目名"
+                      aria-label="テンプレート項目名"
+                      className="input-field"
+                      style={{ flex: 1, minWidth: 160 }}
+                    />
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      value={editRecAmount}
+                      onChange={e => setEditRecAmount(e.target.value)}
+                      placeholder="金額"
+                      aria-label="テンプレート金額"
+                      className="input-field num"
+                      style={{ width: 120 }}
+                    />
+                  </div>
+                  <div className="row-wrap">
+                    <select
+                      value={editRecCat}
+                      onChange={e => setEditRecCat(e.target.value)}
+                      aria-label="テンプレートカテゴリ"
+                      className="input-field"
+                      style={{ maxWidth: 180 }}
+                    >
+                      {categories
+                        .filter(c => c.type === editRecType)
+                        .map(c => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </select>
+                    <select
+                      value={editRecPay}
+                      onChange={e => setEditRecPay(e.target.value as PaymentMethodId)}
+                      aria-label="テンプレート支払い方法"
+                      className="input-field"
+                      style={{ maxWidth: 180 }}
+                    >
+                      {PAYMENT_METHODS.map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={editRecDay}
+                      onChange={e => setEditRecDay(e.target.value)}
+                      className="input-field num"
+                      style={{ width: 90 }}
+                      aria-label="編集中の毎月の計上日"
+                    />
+                    <span className="text-xs text-muted">日</span>
+                    <button type="submit" disabled={savingRec} className="btn-primary text-xs">
+                      {savingRec ? '保存中...' : '保存'}
+                    </button>
+                    <button type="button" onClick={() => setEditingRecId(null)} className="btn-secondary text-xs">
+                      キャンセル
+                    </button>
+                  </div>
+                </form>
+              );
+            }
+
             return (
               <div key={tpl.id} className="surface-subtle row-between" style={{ padding: '10px 14px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                   <span className={`icon-box ${getTintClassForToken(cat.colorToken)}`} style={{ width: 32, height: 32 }}>
                     <Icon name={cat.icon} size={15} />
                   </span>
-                  <div>
-                    <div className="text-sm font-semibold">{tpl.memo}</div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="text-sm font-semibold truncate">{tpl.memo}</div>
                     <div className="text-xs text-muted num">
                       毎月{tpl.dayOfMonth}日 · {cat.name} · {formatYen(tpl.amount)}
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void onDeleteRecurring(tpl.id)}
-                  className="btn-ghost text-xs"
-                  style={{ color: 'var(--error)' }}
-                  aria-label={`${tpl.memo}を削除`}
-                >
-                  <Icon name="trash" size={15} />
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => startEditRec(tpl)}
+                    className="btn-ghost text-xs font-semibold"
+                    aria-label={`${tpl.memo}を編集`}
+                  >
+                    編集
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteRecurring(tpl.id)}
+                    className="btn-ghost text-xs"
+                    style={{ color: 'var(--error)' }}
+                    aria-label={`${tpl.memo}を削除`}
+                  >
+                    <Icon name="trash" size={15} />
+                  </button>
+                </div>
               </div>
             );
           })}

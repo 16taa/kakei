@@ -2,7 +2,7 @@
   "name": "kakei",
   "version": "1.0.0",
   "private": true,
-  "description": "セルフホスト型スマート家計簿ウェブアプリ（Proxmox LXC / Tailscale / Gemini API / 楽天CSV対応）",
+  "description": "セルフホスト型スマート家計簿ウェブアプリ（Proxmox LXC / Tailscale / Gemini API / CSV取込対応）",
   "type": "module",
   "scripts": {
     "dev:server": "tsx watch server/index.ts",

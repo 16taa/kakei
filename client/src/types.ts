@@ -29,7 +29,7 @@ export interface Transaction {
   amount: number;
   paymentMethod: PaymentMethodId;
   memo: string;
-  source: 'manual' | 'receipt' | 'rakuten_csv' | 'recurring' | string;
+  source: 'manual' | 'receipt' | 'csv_import' | 'rakuten_csv' | 'recurring' | string;
   recurringId: string | null;
   importHash: string | null;
   createdAt: string;
@@ -83,22 +83,23 @@ export interface ReceiptScanResult {
   notes: string;
 }
 
-export interface RakutenPreviewItem {
+export interface CsvPreviewItem {
   rowIndex: number;
   date: string;
+  originalDate: string;
   type: TxType;
   categoryId: string;
   amount: number;
-  paymentMethod: 'card';
+  paymentMethod: PaymentMethodId;
   memo: string;
   rawMerchant: string;
   importHash: string;
   isDuplicate: boolean;
 }
 
-export interface RakutenPreviewResponse {
+export interface CsvPreviewResponse {
   encoding: 'utf-8' | 'shift_jis';
   totalRows: number;
   duplicateCount: number;
-  items: RakutenPreviewItem[];
+  items: CsvPreviewItem[];
 }

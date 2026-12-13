@@ -66,6 +66,17 @@ export function shiftMonth(ym: string, delta: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+export function shiftDateByMonths(dateStr: string, delta: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const target = new Date(Date.UTC(y, m - 1 + delta, 1));
+  const ny = target.getUTCFullYear();
+  const nm = target.getUTCMonth() + 1;
+  const lastDay = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  const clampedDay = Math.min(d, lastDay);
+  return `${ny}-${String(nm).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
 export function formatDateJp(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
@@ -150,7 +161,7 @@ export function findCategory(categories: Category[], id: string): Category {
 
 export function sourceLabel(source: string): string | null {
   if (source === 'receipt') return 'レシート';
-  if (source === 'rakuten_csv') return '楽天CSV';
+  if (source === 'csv_import' || source === 'rakuten_csv') return 'CSV';
   if (source === 'recurring') return '固定費';
   return null;
 }

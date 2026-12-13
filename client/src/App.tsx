@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { buildDraftFromTx, EntrySheet, type EntryDraft } from './components/EntrySheet';
+import { CsvImportModal } from './components/CsvImportModal';
 import { Icon } from './components/Icons';
-import { RakutenImportModal } from './components/RakutenImportModal';
+import { MonthYearPicker } from './components/MonthYearPicker';
 import { ReceiptScanModal } from './components/ReceiptScanModal';
 import { Toast } from './components/Toast';
 import type {
@@ -17,7 +18,7 @@ import type {
   TxType,
   UserInfo
 } from './types';
-import { formatMonthLabel, formatShortMonth, getTodayJst, shiftMonth } from './utils';
+import { formatShortMonth, getTodayJst } from './utils';
 import { AnalyticsView } from './views/AnalyticsView';
 import { AuthView } from './views/AuthView';
 import { HistoryView } from './views/HistoryView';
@@ -77,11 +78,35 @@ export const App: React.FC = () => {
   const [entryOpen, setEntryOpen] = useState(false);
   const [entryDraft, setEntryDraft] = useState<EntryDraft>(() => makeEmptyDraft([]));
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
-  const [rakutenModalOpen, setRakutenModalOpen] = useState(false);
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState<'sidebar' | 'mobile' | null>(null);
 
   const [toast, setToast] = useState<{ message: string; undoTx?: Transaction | null } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastAutoSyncRef = useRef<number>(0);
+  const sidebarProfileRef = useRef<HTMLDivElement | null>(null);
+  const mobileProfileRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inSidebar = sidebarProfileRef.current?.contains(target);
+      const inMobile = mobileProfileRef.current?.contains(target);
+      if (!inSidebar && !inMobile) {
+        setProfileMenuOpen(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileMenuOpen(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [profileMenuOpen]);
 
   const showToast = useCallback((message: string, undoTx: Transaction | null = null) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -162,6 +187,7 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    setProfileMenuOpen(null);
     await api.logout().catch(() => undefined);
     setUser(null);
     setTransactions([]);
@@ -190,7 +216,7 @@ export const App: React.FC = () => {
     date: string;
     paymentMethod: PaymentMethodId;
     memo: string;
-    source: 'manual' | 'receipt' | 'rakuten_csv' | 'recurring';
+    source: 'manual' | 'receipt' | 'csv_import' | 'rakuten_csv' | 'recurring';
   }) => {
     if (payload.editId) {
       const res = await api.updateTransaction(payload.editId, payload);
@@ -226,7 +252,7 @@ export const App: React.FC = () => {
       amount: item.amount,
       paymentMethod: item.paymentMethod,
       memo: item.memo,
-      source: (item.source as 'manual' | 'receipt' | 'rakuten_csv' | 'recurring') || 'manual'
+      source: (item.source as 'manual' | 'receipt' | 'csv_import' | 'rakuten_csv' | 'recurring') || 'manual'
     });
     setTransactions(prev => [res.transaction, ...prev]);
     setSyncedAt(new Date().toISOString());
@@ -335,8 +361,48 @@ export const App: React.FC = () => {
           ))}
         </nav>
 
-        <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }} className="stack-xs">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 6px' }}>
+        <div
+          style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}
+          className="profile-menu-wrap"
+          ref={sidebarProfileRef}
+        >
+          {profileMenuOpen === 'sidebar' && (
+            <div className="surface-card profile-popover is-up" role="menu" aria-label="アカウントメニュー">
+              <div style={{ padding: '4px 6px 8px', borderBottom: '1px solid var(--card-border)' }}>
+                <div className="text-xs font-bold truncate">{user.displayName}</div>
+                <div className="text-xs text-muted truncate">{user.email}</div>
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setProfileMenuOpen(null);
+                  setActiveTab('settings');
+                }}
+                className="btn-ghost text-xs"
+                style={{ justifyContent: 'flex-start', padding: '7px 8px' }}
+              >
+                <Icon name="settings" size={14} /> 設定・同期
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleLogout()}
+                className="btn-ghost text-xs"
+                style={{ justifyContent: 'flex-start', padding: '7px 8px', color: 'var(--error)' }}
+              >
+                <Icon name="logout" size={14} /> ログアウト
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setProfileMenuOpen(prev => (prev === 'sidebar' ? null : 'sidebar'))}
+            className="sidebar-profile-btn"
+            aria-expanded={profileMenuOpen === 'sidebar'}
+            aria-haspopup="menu"
+            aria-label="アカウントメニューを開く"
+          >
             <div
               className="tint-primary text-xs font-bold"
               style={{
@@ -358,42 +424,20 @@ export const App: React.FC = () => {
                 {syncing ? '同期中...' : '同期済み'}
               </div>
             </div>
-          </div>
+          </button>
         </div>
       </aside>
 
       <div className="main-col">
         <header className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button
-              type="button"
-              onClick={() => setActiveMonth(m => shiftMonth(m, -1))}
-              className="btn-secondary"
-              style={{ padding: 8 }}
-              aria-label="前の月"
-            >
-              <Icon name="chevLeft" size={16} />
-            </button>
-            <span className="text-sm font-bold num" style={{ minWidth: 96, textAlign: 'center' }}>
-              {formatMonthLabel(activeMonth)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setActiveMonth(m => shiftMonth(m, 1))}
-              className="btn-secondary"
-              style={{ padding: 8 }}
-              aria-label="次の月"
-            >
-              <Icon name="chevRight" size={16} />
-            </button>
-          </div>
+          <MonthYearPicker activeMonth={activeMonth} onChangeMonth={setActiveMonth} align="left" />
 
           <div className="row-wrap">
             <button type="button" onClick={() => setReceiptModalOpen(true)} className="btn-secondary text-xs">
               <Icon name="camera" size={14} /> レシート撮影
             </button>
-            <button type="button" onClick={() => setRakutenModalOpen(true)} className="btn-secondary text-xs">
-              <Icon name="card" size={14} /> 楽天CSV
+            <button type="button" onClick={() => setCsvModalOpen(true)} className="btn-secondary text-xs">
+              <Icon name="card" size={14} /> CSV取込
             </button>
             <button type="button" onClick={() => void loadBootstrap(false)} className="btn-secondary text-xs">
               <span className={syncing ? 'sync-spin' : ''} style={{ display: 'inline-flex' }}>
@@ -412,39 +456,7 @@ export const App: React.FC = () => {
             <span className="text-sm font-bold">Kakei</span>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-              backgroundColor: 'var(--content)',
-              border: '1px solid var(--border)',
-              borderRadius: 999,
-              padding: '3px 6px'
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setActiveMonth(m => shiftMonth(m, -1))}
-              className="btn-ghost"
-              style={{ padding: 4 }}
-              aria-label="前の月"
-            >
-              <Icon name="chevLeft" size={15} />
-            </button>
-            <span className="text-xs font-bold num" style={{ padding: '0 4px' }}>
-              {formatMonthLabel(activeMonth)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setActiveMonth(m => shiftMonth(m, 1))}
-              className="btn-ghost"
-              style={{ padding: 4 }}
-              aria-label="次の月"
-            >
-              <Icon name="chevRight" size={15} />
-            </button>
-          </div>
+          <MonthYearPicker activeMonth={activeMonth} onChangeMonth={setActiveMonth} align="center" compact />
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <button
@@ -467,6 +479,60 @@ export const App: React.FC = () => {
                 <Icon name="sync" size={17} />
               </span>
             </button>
+            <div className="profile-menu-wrap" ref={mobileProfileRef}>
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen(prev => (prev === 'mobile' ? null : 'mobile'))}
+                className="btn-ghost"
+                style={{ padding: 2 }}
+                aria-expanded={profileMenuOpen === 'mobile'}
+                aria-haspopup="menu"
+                aria-label="アカウントメニューを開く"
+              >
+                <span
+                  className="tint-primary text-xs font-bold"
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: 999,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  {initials}
+                </span>
+              </button>
+              {profileMenuOpen === 'mobile' && (
+                <div className="surface-card profile-popover is-down-right" role="menu" aria-label="モバイルアカウントメニュー">
+                  <div style={{ padding: '4px 6px 8px', borderBottom: '1px solid var(--card-border)' }}>
+                    <div className="text-xs font-bold truncate">{user.displayName}</div>
+                    <div className="text-xs text-muted truncate">{user.email}</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(null);
+                      setActiveTab('settings');
+                    }}
+                    className="btn-ghost text-xs"
+                    style={{ justifyContent: 'flex-start', padding: '7px 8px' }}
+                  >
+                    <Icon name="settings" size={14} /> 設定・同期
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleLogout()}
+                    className="btn-ghost text-xs"
+                    style={{ justifyContent: 'flex-start', padding: '7px 8px', color: 'var(--error)' }}
+                  >
+                    <Icon name="logout" size={14} /> ログアウト
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -481,7 +547,7 @@ export const App: React.FC = () => {
                 onOpenNew={t => handleOpenNew(t)}
                 onEditTx={handleEditTx}
                 onOpenReceiptScan={() => setReceiptModalOpen(true)}
-                onOpenRakutenImport={() => setRakutenModalOpen(true)}
+                onOpenCsvImport={() => setCsvModalOpen(true)}
                 onBookRecurring={handleBookRecurring}
                 onFilterCategory={catId => {
                   setHistoryCatFilter(catId);
@@ -498,6 +564,7 @@ export const App: React.FC = () => {
                 categories={categories}
                 transactions={transactions}
                 initialCategoryFilter={historyCatFilter}
+                onChangeMonth={setActiveMonth}
                 onClearInitialFilter={() => setHistoryCatFilter('all')}
                 onEditTx={handleEditTx}
                 onOpenNewForDate={d => handleOpenNew('expense', d)}
@@ -527,6 +594,11 @@ export const App: React.FC = () => {
                   setRecurringTemplates(prev => [...prev, res.recurringTemplate]);
                   showToast('固定費テンプレートを追加しました');
                 }}
+                onUpdateRecurring={async (id, payload) => {
+                  const res = await api.updateRecurring(id, payload);
+                  setRecurringTemplates(prev => prev.map(r => (r.id === id ? res.recurringTemplate : r)));
+                  showToast('固定費テンプレートを更新しました');
+                }}
                 onDeleteRecurring={async id => {
                   await api.deleteRecurring(id);
                   setRecurringTemplates(prev => prev.filter(r => r.id !== id));
@@ -551,7 +623,7 @@ export const App: React.FC = () => {
                   setGeminiSettings(res.settings);
                 }}
                 onOpenReceiptScan={() => setReceiptModalOpen(true)}
-                onOpenRakutenImport={() => setRakutenModalOpen(true)}
+                onOpenCsvImport={() => setCsvModalOpen(true)}
                 onLogout={handleLogout}
                 onToast={msg => showToast(msg)}
               />
@@ -621,13 +693,13 @@ export const App: React.FC = () => {
         onSaveDirect={handleSaveReceiptDirect}
       />
 
-      <RakutenImportModal
-        open={rakutenModalOpen}
+      <CsvImportModal
+        open={csvModalOpen}
         categories={categories}
-        onClose={() => setRakutenModalOpen(false)}
+        onClose={() => setCsvModalOpen(false)}
         onCommitted={async (inserted, skipped) => {
           await loadBootstrap(true);
-          showToast(`楽天CSVを ${inserted}件 取り込みました（重複スキップ ${skipped}件）`);
+          showToast(`CSVを ${inserted}件 取り込みました（重複スキップ ${skipped}件）`);
         }}
       />
 
