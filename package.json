@@ -1,0 +1,35 @@
+{
+  "name": "kakei",
+  "version": "1.0.0",
+  "private": true,
+  "description": "セルフホスト型スマート家計簿ウェブアプリ（Proxmox LXC / Tailscale / Gemini API / 楽天CSV対応）",
+  "type": "module",
+  "scripts": {
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite --config client/vite.config.ts",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:client": "vite build --config client/vite.config.ts",
+    "build": "npm run build:server && npm run build:client",
+    "start": "node --no-warnings=ExperimentalWarning dist/server/index.js",
+    "test": "npm run build:server && tsx --test tests/server.test.ts"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,316 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApp } from '../server/index.js';
+import { openDatabase, seedDefaultUserData, getCategoriesForUser } from '../server/db.js';
+import { parseRakutenCsv } from '../server/rakutenCsv.js';
+
+function startTestServer() {
+  const { app, db } = createApp({ dbPath: ':memory:' });
+  return new Promise<{ baseUrl: string; close: () => Promise<void> }>(resolve => {
+    const server = app.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('Invalid address');
+      resolve({
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        close: () =>
+          new Promise<void>(res => {
+            server.close(() => {
+              db.close();
+              res();
+            });
+          })
+      });
+    });
+  });
+}
+
+function extractCookie(setCookieHeader: string | null): string {
+  assert.ok(setCookieHeader, 'Expected Set-Cookie header');
+  return setCookieHeader.split(';')[0];
+}
+
+// Helper: generate valid Shift-JIS bytes for Rakuten CSV test (half-width katakana + Japanese headers)
+function buildShiftJisRakutenCsvBytes(): Buffer {
+  // Header: "利用日","利用店名・商品名","利用者","支払方法","利用金額"
+  // Row 1: "2026/12/10","ｽﾀｰﾊﾞｯｸｽ ｼﾌﾞﾔ","本人","1回払い","680"
+  // Row 2: "2026/12/11","ｵｰｹｰｽﾄｱ ｺｳﾎｸ","本人","1回払い","3,480"
+  // Row 3: "2026/12/12","ﾓﾊﾞｲﾙSUICAﾁｬｰｼﾞ","本人","1回払い","3000"
+  // Row 4: "2026/12/12","ｷｬﾝｾﾙ返金","-","-","-1200"
+  // Shift-JIS hex bytes for those exact strings:
+  const lines = [
+    // 利用日,利用店名,利用金額
+    Buffer.from([
+      0x97, 0x98, 0x97, 0x70, 0x93, 0xfa, 0x2c, // 利用日,
+      0x97, 0x98, 0x97, 0x70, 0x93, 0x58, 0x96, 0xbc, 0x2c, // 利用店名,
+      0x97, 0x98, 0x97, 0x70, 0x8b, 0xe0, 0x8a, 0x7a // 利用金額
+    ]),
+    // 2026/12/10,ｽﾀｰﾊﾞｯｸｽ,680
+    Buffer.from([
+      ...Buffer.from('2026/12/10,'),
+      0xbd, 0xc0, 0xb0, 0xca, 0xde, 0xaf, 0xb8, 0xbd, // ｽﾀｰﾊﾞｯｸｽ
+      ...Buffer.from(',680')
+    ]),
+    // 2026/12/11,"ｵｰｹｰｽﾄｱ","3,480"
+    Buffer.from([
+      ...Buffer.from('2026/12/11,"'),
+      0xb5, 0xb0, 0xb9, 0xb0, 0xbd, 0xc4, 0xb1, // ｵｰｹｰｽﾄｱ
+      ...Buffer.from('","3,480"')
+    ]),
+    // 2026/12/12,SUICA,-1200 (refund row)
+    Buffer.from('2026/12/12,SUICA,3000'),
+    Buffer.from('2026/12/12,REFUND,-1200')
+  ];
+  return Buffer.concat(lines.flatMap((b, i) => (i === 0 ? [b] : [Buffer.from('\r\n'), b])));
+}
+
+test('Rakuten CSV parser handles Shift-JIS half-width katakana, UTF-8 BOM, refunds, and duplicates', () => {
+  const db = openDatabase(':memory:');
+  db.prepare(`INSERT INTO users (email, display_name, password_hash, created_at) VALUES (?, ?, ?, ?)`).run(
+    'test@example.com',
+    'Tester',
+    'hash',
+    new Date().toISOString()
+  );
+  seedDefaultUserData(db, 1, false);
+  const categories = getCategoriesForUser(db, 1);
+
+  const sjisBuffer = buildShiftJisRakutenCsvBytes();
+  const res = parseRakutenCsv(sjisBuffer, new Set(), categories);
+
+  assert.equal(res.encoding, 'shift_jis');
+  assert.equal(res.totalRows, 4);
+  assert.equal(res.duplicateCount, 0);
+
+  assert.equal(res.items[0].date, '2026-12-10');
+  assert.equal(res.items[0].memo, 'スターバックス');
+  assert.equal(res.items[0].categoryId, 'dining');
+  assert.equal(res.items[0].amount, 680);
+
+  assert.equal(res.items[1].memo, 'オーケーストア');
+  assert.equal(res.items[1].categoryId, 'food');
+  assert.equal(res.items[1].amount, 3480);
+
+  assert.equal(res.items[2].categoryId, 'transport');
+  assert.equal(res.items[2].amount, 3000);
+
+  assert.equal(res.items[3].type, 'income');
+  assert.equal(res.items[3].categoryId, 'other_inc');
+  assert.equal(res.items[3].amount, 1200);
+
+  // Check duplicate detection when hash exists
+  const existing = new Set([res.items[0].importHash, res.items[1].importHash]);
+  const res2 = parseRakutenCsv(sjisBuffer, existing, categories);
+  assert.equal(res2.duplicateCount, 2);
+  assert.equal(res2.items[0].isDuplicate, true);
+  assert.equal(res2.items[2].isDuplicate, false);
+
+  // Also test UTF-8 BOM
+  const utf8Csv = Buffer.from('\uFEFF利用日,利用店名・商品名,利用金額\n2026/12/05,NETFLIX,"1,490"\n', 'utf-8');
+  const resUtf8 = parseRakutenCsv(utf8Csv, new Set(), categories);
+  assert.equal(resUtf8.encoding, 'utf-8');
+  assert.equal(resUtf8.items[0].categoryId, 'hobby');
+  assert.equal(resUtf8.items[0].amount, 1490);
+
+  db.close();
+});
+
+test('Full backend API: setup, auth, adaptive Secure cookie, CRUD, Rakuten commit, and Gemini scan', async () => {
+  const srv = await startTestServer();
+  try {
+    // 1. Auth status initially uninitialized
+    const status0 = await fetch(`${srv.baseUrl}/api/auth/status`).then(r => r.json() as Promise<Record<string, unknown>>);
+    assert.equal(status0.initialized, false);
+    assert.equal(status0.authenticated, false);
+
+    // 2. Owner setup over plain HTTP (no Secure flag) and check second setup blocked
+    const setupRes = await fetch(`${srv.baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'owner@kakei.local',
+        displayName: 'Owner',
+        password: 'strongpassword123',
+        includeSampleData: true
+      })
+    });
+    assert.equal(setupRes.status, 201);
+    const setCookiePlain = setupRes.headers.get('set-cookie');
+    assert.ok(setCookiePlain && !setCookiePlain.includes('Secure'), 'Plain HTTP should not mark cookie Secure');
+    const cookie1 = extractCookie(setCookiePlain);
+
+    // Second setup must be rejected with 403
+    const setup2 = await fetch(`${srv.baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'hacker@kakei.local',
+        displayName: 'Bad',
+        password: 'password1234'
+      })
+    });
+    assert.equal(setup2.status, 403);
+
+    // 3. Login behind Tailscale Serve (X-Forwarded-Proto: https -> Secure flag must be set)
+    const badLogin = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@kakei.local', password: 'wrong' })
+    });
+    assert.equal(badLogin.status, 401);
+
+    const loginHttps = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-Proto': 'https',
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1'
+      },
+      body: JSON.stringify({ email: 'owner@kakei.local', password: 'strongpassword123' })
+    });
+    assert.equal(loginHttps.status, 200);
+    const setCookieHttps = loginHttps.headers.get('set-cookie');
+    assert.ok(setCookieHttps && setCookieHttps.includes('Secure'), 'HTTPS proxy request must mark cookie Secure');
+    const cookie2 = extractCookie(setCookieHttps);
+
+    // 4. Multi-device session listing
+    const sessRes = await fetch(`${srv.baseUrl}/api/auth/sessions`, { headers: { Cookie: cookie1 } }).then(
+      r => r.json() as Promise<{ sessions: Array<{ id: string; deviceLabel: string; isCurrent: boolean }> }>
+    );
+    assert.equal(sessRes.sessions.length, 2);
+    const iphoneSession = sessRes.sessions.find(s => s.deviceLabel.includes('iPhone'));
+    assert.ok(iphoneSession && !iphoneSession.isCurrent);
+
+    // 5. Bootstrap & CRUD + cross-session sync check
+    const boot1 = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: cookie1 } }).then(
+      r => r.json() as Promise<{ transactions: Array<{ id: string; memo: string }>; settings: { geminiConfigured: boolean } }>
+    );
+    assert.ok(boot1.transactions.length > 5);
+    assert.equal(boot1.settings.geminiConfigured, false);
+
+    const createTx = await fetch(`${srv.baseUrl}/api/transactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({
+        date: '2026-12-13',
+        type: 'expense',
+        categoryId: 'food',
+        amount: 980,
+        paymentMethod: 'paypay',
+        memo: '同期テスト購入'
+      })
+    });
+    assert.equal(createTx.status, 201);
+
+    // Verify cookie2 (device 2) immediately sees the new transaction
+    const boot2 = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: cookie2 } }).then(
+      r => r.json() as Promise<{ transactions: Array<{ id: string; memo: string }> }>
+    );
+    assert.ok(boot2.transactions.some(t => t.memo === '同期テスト購入'));
+
+    // 6. Rakuten CSV Preview + Commit + Duplicate skip
+    const csvB64 = buildShiftJisRakutenCsvBytes().toString('base64');
+    const previewRes = await fetch(`${srv.baseUrl}/api/import/rakuten/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ filename: 'rakuten.csv', contentBase64: csvB64 })
+    }).then(r => r.json() as Promise<{ items: Array<{ importHash: string }> }>);
+    assert.equal(previewRes.items.length, 4);
+
+    const commit1 = await fetch(`${srv.baseUrl}/api/import/rakuten/commit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ items: previewRes.items })
+    }).then(r => r.json() as Promise<{ insertedCount: number; skippedCount: number }>);
+    assert.equal(commit1.insertedCount, 4);
+    assert.equal(commit1.skippedCount, 0);
+
+    const commit2 = await fetch(`${srv.baseUrl}/api/import/rakuten/commit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ items: previewRes.items })
+    }).then(r => r.json() as Promise<{ insertedCount: number; skippedCount: number }>);
+    assert.equal(commit2.insertedCount, 0);
+    assert.equal(commit2.skippedCount, 4);
+
+    // 7. Gemini receipt scan: unconfigured -> configure -> mock fetch -> valid extraction
+    const unconfScan = await fetch(`${srv.baseUrl}/api/receipts/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.from('fakejpg').toString('base64') })
+    });
+    assert.equal(unconfScan.status, 400);
+    const unconfJson = (await unconfScan.json()) as { code?: string };
+    assert.equal(unconfJson.code, 'GEMINI_NOT_CONFIGURED');
+
+    const saveGemini = await fetch(`${srv.baseUrl}/api/settings/gemini`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ apiKey: 'AIzaTestKey123456', model: 'gemini-3.8-flash' })
+    }).then(r => r.json() as Promise<{ settings: { geminiConfigured: boolean; geminiSource: string } }>);
+    assert.equal(saveGemini.settings.geminiConfigured, true);
+    assert.equal(saveGemini.settings.geminiSource, 'db');
+
+    // Mock global fetch only for Google Gemini endpoint
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === 'string' ? url : url.toString();
+      if (urlStr.startsWith('https://generativelanguage.googleapis.com/')) {
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get('x-goog-api-key'), 'AIzaTestKey123456');
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        date: '2026-12-13',
+                        storeName: 'ライフ 港北店',
+                        totalAmount: 2450,
+                        categoryId: 'food',
+                        paymentMethod: 'paypay',
+                        items: [{ name: '牛乳', price: 228 }],
+                        notes: ''
+                      })
+                    }
+                  ]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return realFetch(url, init);
+    }) as typeof fetch;
+
+    try {
+      const scanRes = await fetch(`${srv.baseUrl}/api/receipts/scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+        body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.from('fakejpg').toString('base64') })
+      });
+      assert.equal(scanRes.status, 200);
+      const scanJson = (await scanRes.json()) as { receipt: { storeName: string; totalAmount: number; categoryId: string } };
+      assert.equal(scanJson.receipt.storeName, 'ライフ 港北店');
+      assert.equal(scanJson.receipt.totalAmount, 2450);
+      assert.equal(scanJson.receipt.categoryId, 'food');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    // 8. Revoke device 2 session -> device 2 unauthorized afterwards
+    const revokeRes = await fetch(`${srv.baseUrl}/api/auth/sessions/${iphoneSession!.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie1 }
+    });
+    assert.equal(revokeRes.status, 200);
+
+    const revokedBoot = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: cookie2 } });
+    assert.equal(revokedBoot.status, 401);
+  } finally {
+    await srv.close();
+  }
+});

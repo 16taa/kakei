@@ -1,0 +1,18 @@
+[Unit]
+Description=Kakei Personal Household Budget Web App
+After=network.target
+
+[Service]
+Type=simple
+User=kakei
+Group=kakei
+WorkingDirectory=/opt/kakei
+EnvironmentFile=-/opt/kakei/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --no-warnings=ExperimentalWarning /opt/kakei/dist/server/index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

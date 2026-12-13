@@ -1,0 +1,17 @@
+{
+  "name": "Kakei — スマート家計簿",
+  "short_name": "Kakei",
+  "description": "自宅サーバーで安全に同期する、個人向けスマート家計簿",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f8fa",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

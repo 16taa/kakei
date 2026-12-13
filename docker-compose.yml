@@ -1,0 +1,15 @@
+services:
+  kakei:
+    build: .
+    container_name: kakei
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      - DATA_DIR=/app/data
+      - PORT=3000
+      - HOST=0.0.0.0
+    volumes:
+      - ./data:/app/data
