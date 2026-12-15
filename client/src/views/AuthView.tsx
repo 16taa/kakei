@@ -5,10 +5,17 @@ import { Icon } from '../components/Icons';
 
 interface AuthViewProps {
   initialized: boolean;
+  notice?: string | null;
+  onDismissNotice?: () => void;
   onAuthenticated: (user: UserInfo) => Promise<void>;
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ initialized, onAuthenticated }) => {
+export const AuthView: React.FC<AuthViewProps> = ({
+  initialized,
+  notice,
+  onDismissNotice,
+  onAuthenticated
+}) => {
   const [mode, setMode] = useState<'login' | 'signup'>(initialized ? 'login' : 'signup');
   const [email, setEmail] = useState('');
   const [accountName, setAccountName] = useState('');
@@ -52,6 +59,34 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialized, onAuthenticated
                 : 'スマホとPCで同期する自宅セルフホスト家計簿'}
           </p>
         </div>
+
+        {notice && (
+          <div
+            className="tint-warning text-xs"
+            role="status"
+            style={{
+              padding: '10px 12px',
+              borderRadius: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8
+            }}
+          >
+            <span>{notice}</span>
+            {onDismissNotice && (
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                className="btn-ghost"
+                style={{ padding: 2, color: 'inherit', flexShrink: 0 }}
+                aria-label="お知らせを閉じる"
+              >
+                <Icon name="close" size={14} />
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="seg-control" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
           <button

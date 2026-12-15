@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { getSessionIdleConfig } from '../server/auth.js';
 import { createApp } from '../server/index.js';
 import { openDatabase, seedDefaultUserData, getCategoriesForUser } from '../server/db.js';
 import { parseRakutenCsv } from '../server/rakutenCsv.js';
@@ -381,5 +382,83 @@ test('Full backend API: multi-account auth, adaptive Secure cookie, CRUD, recurr
     assert.equal(revokedBoot.status, 401);
   } finally {
     await srv.close();
+  }
+});
+
+test('Session idle timeout defaults to 30m/1m warning, keepalive extends, and inactivity expires session', async () => {
+  const prevMs = process.env.SESSION_IDLE_TIMEOUT_MS;
+  const prevWarn = process.env.SESSION_IDLE_WARNING_MS;
+  const prevMins = process.env.SESSION_IDLE_MINUTES;
+
+  delete process.env.SESSION_IDLE_TIMEOUT_MS;
+  delete process.env.SESSION_IDLE_WARNING_MS;
+  delete process.env.SESSION_IDLE_MINUTES;
+  assert.deepEqual(getSessionIdleConfig(), {
+    idleTimeoutMs: 30 * 60 * 1000,
+    idleWarningMs: 60 * 1000
+  });
+
+  process.env.SESSION_IDLE_TIMEOUT_MS = '2500';
+  process.env.SESSION_IDLE_WARNING_MS = '1000';
+  const srv = await startTestServer();
+  try {
+    const status0 = (await fetch(`${srv.baseUrl}/api/auth/status`).then(r => r.json())) as {
+      sessionConfig?: { idleTimeoutMs: number; idleWarningMs: number };
+    };
+    assert.deepEqual(status0.sessionConfig, { idleTimeoutMs: 2500, idleWarningMs: 1000 });
+
+    const reg = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'idle@kakei.local',
+        accountName: 'IdleUser',
+        password: 'idlepassword123'
+      })
+    });
+    assert.equal(reg.status, 201);
+    const cookie = extractCookie(reg.headers.get('set-cookie'));
+
+    await new Promise(res => setTimeout(res, 1500));
+    const keepRes = await fetch(`${srv.baseUrl}/api/auth/keepalive`, {
+      method: 'POST',
+      headers: { Cookie: cookie }
+    });
+    assert.equal(keepRes.status, 200);
+    const keepJson = (await keepRes.json()) as {
+      ok: boolean;
+      sessionConfig: { idleTimeoutMs: number; idleWarningMs: number };
+    };
+    assert.equal(keepJson.ok, true);
+    assert.deepEqual(keepJson.sessionConfig, { idleTimeoutMs: 2500, idleWarningMs: 1000 });
+
+    // Wait 1500ms (total 3000ms > 2500ms since register, but < 2500ms since keepalive)
+    await new Promise(res => setTimeout(res, 1500));
+    const bootOk = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: cookie } });
+    assert.equal(bootOk.status, 200);
+    const bootJson = (await bootOk.json()) as {
+      sessionConfig?: { idleTimeoutMs: number; idleWarningMs: number };
+    };
+    assert.deepEqual(bootJson.sessionConfig, { idleTimeoutMs: 2500, idleWarningMs: 1000 });
+
+    // Wait > 2500ms with zero requests so server idle timer expires
+    await new Promise(res => setTimeout(res, 2700));
+    const expiredBoot = await fetch(`${srv.baseUrl}/api/bootstrap`, { headers: { Cookie: cookie } });
+    assert.equal(expiredBoot.status, 401);
+    const expiredJson = (await expiredBoot.json()) as { code?: string };
+    assert.equal(expiredJson.code, 'SESSION_EXPIRED');
+
+    const statusAfter = (await fetch(`${srv.baseUrl}/api/auth/status`, {
+      headers: { Cookie: cookie }
+    }).then(r => r.json())) as { authenticated: boolean };
+    assert.equal(statusAfter.authenticated, false);
+  } finally {
+    await srv.close();
+    if (prevMs === undefined) delete process.env.SESSION_IDLE_TIMEOUT_MS;
+    else process.env.SESSION_IDLE_TIMEOUT_MS = prevMs;
+    if (prevWarn === undefined) delete process.env.SESSION_IDLE_WARNING_MS;
+    else process.env.SESSION_IDLE_WARNING_MS = prevWarn;
+    if (prevMins === undefined) delete process.env.SESSION_IDLE_MINUTES;
+    else process.env.SESSION_IDLE_MINUTES = prevMins;
   }
 });

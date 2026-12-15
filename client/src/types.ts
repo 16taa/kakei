@@ -54,6 +54,11 @@ export interface GeminiSettings {
   geminiModel: string;
 }
 
+export interface SessionConfig {
+  idleTimeoutMs: number;
+  idleWarningMs: number;
+}
+
 export interface BootstrapResponse {
   user: UserInfo;
   categories: Category[];
@@ -61,6 +66,7 @@ export interface BootstrapResponse {
   recurringTemplates: RecurringTemplate[];
   settings: GeminiSettings;
   syncedAt: string;
+  sessionConfig?: SessionConfig;
 }
 
 export interface SessionInfo {

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from './api';
+import { api, ApiError, setUnauthorizedHandler } from './api';
 import { buildDraftFromTx, EntrySheet, type EntryDraft } from './components/EntrySheet';
 import { CsvImportModal } from './components/CsvImportModal';
 import { Icon } from './components/Icons';
+import { IdleWarningModal } from './components/IdleWarningModal';
 import { MonthYearPicker } from './components/MonthYearPicker';
 import { ReceiptScanModal } from './components/ReceiptScanModal';
 import { Toast } from './components/Toast';
@@ -13,6 +14,7 @@ import type {
   PaymentMethodId,
   ReceiptScanResult,
   RecurringTemplate,
+  SessionConfig,
   ThemePreference,
   Transaction,
   TxType,
@@ -49,6 +51,14 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [initialized, setInitialized] = useState(true);
   const [user, setUser] = useState<UserInfo | null>(null);
+  const [sessionConfig, setSessionConfig] = useState<SessionConfig>({
+    idleTimeoutMs: 30 * 60 * 1000,
+    idleWarningMs: 60 * 1000
+  });
+  const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
+  const [idleWarningOpen, setIdleWarningOpen] = useState(false);
+  const [idleRemainingSec, setIdleRemainingSec] = useState(60);
+  const [extendingSession, setExtendingSession] = useState(false);
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -84,6 +94,11 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<{ message: string; undoTx?: Transaction | null } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastAutoSyncRef = useRef<number>(0);
+  const lastActivityAtRef = useRef<number>(Date.now());
+  const lastStorageWriteAtRef = useRef<number>(0);
+  const lastServerKeepaliveAtRef = useRef<number>(Date.now());
+  const idleWarningOpenRef = useRef<boolean>(false);
+  const autoLoggingOutRef = useRef<boolean>(false);
   const sidebarProfileRef = useRef<HTMLDivElement | null>(null);
   const mobileProfileRef = useRef<HTMLDivElement | null>(null);
 
@@ -130,6 +145,29 @@ export const App: React.FC = () => {
     return () => mq.removeEventListener('change', onChange);
   }, [themePref]);
 
+  const setIdleWarningState = useCallback((open: boolean) => {
+    idleWarningOpenRef.current = open;
+    setIdleWarningOpen(open);
+  }, []);
+
+  const resetClientSessionState = useCallback(
+    (notice: string | null) => {
+      setIdleWarningState(false);
+      setExtendingSession(false);
+      setProfileMenuOpen(null);
+      setEntryOpen(false);
+      setReceiptModalOpen(false);
+      setCsvModalOpen(false);
+      setUser(null);
+      setTransactions([]);
+      setCategories([]);
+      setRecurringTemplates([]);
+      setActiveTab('home');
+      setLogoutNotice(notice);
+    },
+    [setIdleWarningState]
+  );
+
   const loadBootstrap = useCallback(async (quiet = false) => {
     if (!quiet) setSyncing(true);
     try {
@@ -140,6 +178,9 @@ export const App: React.FC = () => {
       setRecurringTemplates(data.recurringTemplates);
       setGeminiSettings(data.settings);
       setSyncedAt(data.syncedAt);
+      if (data.sessionConfig) {
+        setSessionConfig(data.sessionConfig);
+      }
       lastAutoSyncRef.current = Date.now();
     } catch (err) {
       if (!quiet) {
@@ -150,12 +191,77 @@ export const App: React.FC = () => {
     }
   }, [showToast]);
 
+  const handleLogout = useCallback(async () => {
+    resetClientSessionState(null);
+    try {
+      localStorage.setItem('kakei_logout_event', String(Date.now()));
+    } catch {
+      // ignore
+    }
+    await api.logout().catch(() => undefined);
+  }, [resetClientSessionState]);
+
+  const handleAutoLogout = useCallback(
+    async (reason?: string) => {
+      if (autoLoggingOutRef.current) return;
+      autoLoggingOutRef.current = true;
+      const msg =
+        reason ||
+        (sessionConfig.idleTimeoutMs === 30 * 60 * 1000
+          ? '30分間操作がなかったため自動ログアウトしました。再度ログインしてください。'
+          : '一定時間操作がなかったため自動ログアウトしました。再度ログインしてください。');
+      resetClientSessionState(msg);
+      try {
+        localStorage.setItem('kakei_logout_event', String(Date.now()));
+      } catch {
+        // ignore
+      }
+      await api.logout().catch(() => undefined);
+      showToast('自動ログアウトしました');
+    },
+    [resetClientSessionState, sessionConfig.idleTimeoutMs, showToast]
+  );
+
+  const handleExtendSession = useCallback(async () => {
+    setExtendingSession(true);
+    try {
+      const res = await api.keepalive();
+      if (res.sessionConfig) {
+        setSessionConfig(res.sessionConfig);
+      }
+      const now = Date.now();
+      lastActivityAtRef.current = now;
+      lastServerKeepaliveAtRef.current = now;
+      setIdleWarningState(false);
+      try {
+        localStorage.setItem('kakei_last_activity', String(now));
+      } catch {
+        // ignore
+      }
+      showToast('ログインを延長しました');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await handleAutoLogout('セッションの有効期限が切れたため自動ログアウトしました。再度ログインしてください。');
+      } else {
+        showToast(err instanceof Error ? err.message : 'セッションの延長に失敗しました');
+      }
+    } finally {
+      setExtendingSession(false);
+    }
+  }, [handleAutoLogout, setIdleWarningState, showToast]);
+
   useEffect(() => {
     void (async () => {
       try {
         const status = await api.authStatus();
         setInitialized(status.initialized);
+        if (status.sessionConfig) {
+          setSessionConfig(status.sessionConfig);
+        }
         if (status.authenticated && status.user) {
+          const now = Date.now();
+          lastActivityAtRef.current = now;
+          lastServerKeepaliveAtRef.current = now;
           await loadBootstrap(true);
         }
       } finally {
@@ -164,11 +270,28 @@ export const App: React.FC = () => {
     })();
   }, [loadBootstrap]);
 
+  useEffect(() => {
+    if (!user) {
+      setUnauthorizedHandler(null);
+      return;
+    }
+    setUnauthorizedHandler(() => {
+      void handleAutoLogout(
+        'セッションの有効期限が切れたか、一定時間操作がなかったため自動ログアウトしました。再度ログインしてください。'
+      );
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [user, handleAutoLogout]);
+
   // Automatic multi-device background refresh when returning to tab/app
   useEffect(() => {
     if (!user) return;
     const syncIfStale = () => {
       if (document.visibilityState === 'hidden') return;
+      const idleElapsed = Date.now() - lastActivityAtRef.current;
+      if (idleElapsed >= Math.max(0, sessionConfig.idleTimeoutMs - sessionConfig.idleWarningMs)) {
+        return;
+      }
       if (Date.now() - lastAutoSyncRef.current < 5000) return;
       void loadBootstrap(true);
     };
@@ -178,22 +301,121 @@ export const App: React.FC = () => {
       window.removeEventListener('focus', syncIfStale);
       document.removeEventListener('visibilitychange', syncIfStale);
     };
-  }, [user, loadBootstrap]);
+  }, [user, sessionConfig, loadBootstrap]);
+
+  // Inactivity timeout monitor (30-min default idle -> 1-min countdown warning -> auto logout)
+  useEffect(() => {
+    if (!user) return;
+    const { idleTimeoutMs, idleWarningMs } = sessionConfig;
+    const warningThresholdMs = Math.max(0, idleTimeoutMs - idleWarningMs);
+    const keepaliveThrottleMs = Math.min(5 * 60 * 1000, Math.max(1500, Math.floor(idleTimeoutMs / 3)));
+
+    const onActivity = () => {
+      if (idleWarningOpenRef.current) return;
+      const now = Date.now();
+      if (now - lastActivityAtRef.current < 1000) return;
+      lastActivityAtRef.current = now;
+      if (now - lastStorageWriteAtRef.current >= 2000) {
+        lastStorageWriteAtRef.current = now;
+        try {
+          localStorage.setItem('kakei_last_activity', String(now));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const evaluateIdle = () => {
+      if (autoLoggingOutRef.current) return;
+      const now = Date.now();
+      const elapsed = now - lastActivityAtRef.current;
+      const remainingMs = idleTimeoutMs - elapsed;
+
+      if (remainingMs <= 0) {
+        setIdleWarningState(false);
+        void handleAutoLogout();
+        return;
+      }
+
+      if (elapsed >= warningThresholdMs) {
+        const sec = Math.max(1, Math.ceil(remainingMs / 1000));
+        if (!idleWarningOpenRef.current) {
+          setIdleWarningState(true);
+        }
+        setIdleRemainingSec(sec);
+        return;
+      }
+
+      if (idleWarningOpenRef.current) {
+        setIdleWarningState(false);
+      }
+
+      if (
+        lastActivityAtRef.current > lastServerKeepaliveAtRef.current &&
+        now - lastServerKeepaliveAtRef.current >= keepaliveThrottleMs
+      ) {
+        lastServerKeepaliveAtRef.current = now;
+        void api.keepalive().catch(() => undefined);
+      }
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState !== 'hidden') {
+        evaluateIdle();
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'kakei_last_activity' && e.newValue) {
+        const ts = Number(e.newValue);
+        if (Number.isFinite(ts) && ts > lastActivityAtRef.current) {
+          lastActivityAtRef.current = ts;
+          if (idleWarningOpenRef.current && Date.now() - ts < warningThresholdMs) {
+            setIdleWarningState(false);
+          }
+        }
+      } else if (e.key === 'kakei_logout_event' && e.newValue) {
+        resetClientSessionState(null);
+      }
+    };
+
+    const events = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'] as const;
+    for (const ev of events) {
+      window.addEventListener(ev, onActivity, { passive: true, capture: true });
+    }
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('storage', onStorage);
+
+    const timerId = window.setInterval(evaluateIdle, 500);
+    evaluateIdle();
+
+    return () => {
+      window.clearInterval(timerId);
+      for (const ev of events) {
+        window.removeEventListener(ev, onActivity, { capture: true });
+      }
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [user, sessionConfig, handleAutoLogout, resetClientSessionState, setIdleWarningState]);
 
   const handleAuthenticated = async () => {
     setInitialized(true);
+    setLogoutNotice(null);
+    autoLoggingOutRef.current = false;
+    const now = Date.now();
+    lastActivityAtRef.current = now;
+    lastServerKeepaliveAtRef.current = now;
+    setIdleWarningState(false);
+    try {
+      localStorage.setItem('kakei_last_activity', String(now));
+    } catch {
+      // ignore
+    }
     await loadBootstrap(false);
     showToast('同期が完了しました');
-  };
-
-  const handleLogout = async () => {
-    setProfileMenuOpen(null);
-    await api.logout().catch(() => undefined);
-    setUser(null);
-    setTransactions([]);
-    setCategories([]);
-    setRecurringTemplates([]);
-    setActiveTab('home');
   };
 
   const handleOpenNew = (type: TxType = 'expense', presetDate?: string) => {
@@ -309,7 +531,12 @@ export const App: React.FC = () => {
   if (!user) {
     return (
       <>
-        <AuthView initialized={initialized} onAuthenticated={handleAuthenticated} />
+        <AuthView
+          initialized={initialized}
+          notice={logoutNotice}
+          onDismissNotice={() => setLogoutNotice(null)}
+          onAuthenticated={handleAuthenticated}
+        />
         {toast && <Toast message={toast.message} />}
       </>
     );
@@ -701,6 +928,15 @@ export const App: React.FC = () => {
           await loadBootstrap(true);
           showToast(`CSVを ${inserted}件 取り込みました（重複スキップ ${skipped}件）`);
         }}
+      />
+
+      <IdleWarningModal
+        open={idleWarningOpen}
+        remainingSec={idleRemainingSec}
+        warningTotalSec={Math.max(1, Math.round(sessionConfig.idleWarningMs / 1000))}
+        extending={extendingSession}
+        onExtend={handleExtendSession}
+        onLogoutNow={handleLogout}
       />
 
       {toast && <Toast message={toast.message} onUndo={toast.undoTx ? () => void handleUndoDelete() : null} />}

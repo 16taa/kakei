@@ -7,6 +7,7 @@ import type {
   PaymentMethodId,
   ReceiptScanResult,
   RecurringTemplate,
+  SessionConfig,
   SessionInfo,
   Transaction,
   TxType,
@@ -24,6 +25,20 @@ export class ApiError extends Error {
   }
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
+const SKIP_UNAUTHORIZED_PATHS = new Set([
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/setup',
+  '/api/auth/status',
+  '/api/auth/logout'
+]);
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: 'same-origin',
@@ -36,6 +51,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
+    if (res.status === 401 && !SKIP_UNAUTHORIZED_PATHS.has(url)) {
+      unauthorizedHandler?.();
+    }
     throw new ApiError(
       typeof data.error === 'string' ? data.error : `エラーが発生しました (${res.status})`,
       res.status,
@@ -47,7 +65,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   authStatus() {
-    return request<{ initialized: boolean; authenticated: boolean; user?: UserInfo }>('/api/auth/status');
+    return request<{
+      initialized: boolean;
+      authenticated: boolean;
+      user?: UserInfo;
+      sessionConfig?: SessionConfig;
+    }>('/api/auth/status');
   },
   register(payload: { email: string; accountName: string; password: string }) {
     return request<{ user: UserInfo }>('/api/auth/register', {
@@ -59,6 +82,11 @@ export const api = {
     return request<{ user: UserInfo }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload)
+    });
+  },
+  keepalive() {
+    return request<{ ok: boolean; lastSeenAt: string; sessionConfig: SessionConfig }>('/api/auth/keepalive', {
+      method: 'POST'
     });
   },
   logout() {

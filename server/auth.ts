@@ -85,6 +85,33 @@ export function isHttpsRequest(req: Request): boolean {
   return req.secure || proto === 'https';
 }
 
+export interface SessionIdleConfig {
+  idleTimeoutMs: number;
+  idleWarningMs: number;
+}
+
+export function getSessionIdleConfig(): SessionIdleConfig {
+  const rawMs = Number(process.env.SESSION_IDLE_TIMEOUT_MS);
+  const rawMins = Number(process.env.SESSION_IDLE_MINUTES);
+  let idleTimeoutMs = 30 * 60 * 1000;
+  if (Number.isFinite(rawMs) && rawMs >= 2000) {
+    idleTimeoutMs = Math.floor(rawMs);
+  } else if (Number.isFinite(rawMins) && rawMins >= 1 && rawMins <= 1440) {
+    idleTimeoutMs = Math.round(rawMins * 60 * 1000);
+  }
+
+  const rawWarnMs = Number(process.env.SESSION_IDLE_WARNING_MS);
+  let idleWarningMs = 60 * 1000;
+  if (Number.isFinite(rawWarnMs) && rawWarnMs >= 1000) {
+    idleWarningMs = Math.floor(rawWarnMs);
+  }
+  if (idleWarningMs >= idleTimeoutMs) {
+    idleWarningMs = Math.min(idleWarningMs, Math.max(1000, Math.floor(idleTimeoutMs / 2)));
+  }
+
+  return { idleTimeoutMs, idleWarningMs };
+}
+
 export function getSessionTtlDays(): number {
   const raw = Number(process.env.SESSION_TTL_DAYS || '30');
   return Number.isFinite(raw) && raw >= 1 && raw <= 365 ? Math.floor(raw) : 30;
@@ -141,7 +168,11 @@ export function clearSessionCookie(res: Response, req: Request): void {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export function resolveSession(db: DatabaseSync, req: Request): AuthContext | null {
+export function resolveSession(
+  db: DatabaseSync,
+  req: Request,
+  options?: { forceTouch?: boolean }
+): AuthContext | null {
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[SESSION_COOKIE_NAME];
   if (!token) return null;
@@ -173,8 +204,15 @@ export function resolveSession(db: DatabaseSync, req: Request): AuthContext | nu
     return null;
   }
 
+  const { idleTimeoutMs } = getSessionIdleConfig();
   const lastSeenMs = Date.parse(String(row.last_seen_at || ''));
-  if (!Number.isFinite(lastSeenMs) || Date.now() - lastSeenMs > 30_000) {
+  if (Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs >= idleTimeoutMs) {
+    db.prepare(`DELETE FROM sessions WHERE id = ?`).run(String(row.session_id));
+    return null;
+  }
+
+  const touchIntervalMs = Math.min(30_000, Math.max(1000, Math.floor(idleTimeoutMs / 4)));
+  if (options?.forceTouch || !Number.isFinite(lastSeenMs) || Date.now() - lastSeenMs > touchIntervalMs) {
     db.prepare(`UPDATE sessions SET last_seen_at = ? WHERE id = ?`).run(nowIso, String(row.session_id));
   }
 
@@ -190,7 +228,14 @@ export function requireAuth(db: DatabaseSync) {
   return (req: Request, res: Response, next: NextFunction) => {
     const auth = resolveSession(db, req);
     if (!auth) {
-      res.status(401).json({ error: '認証が必要です。ログインしてください。' });
+      const cookies = parseCookies(req.headers.cookie);
+      if (cookies[SESSION_COOKIE_NAME]) {
+        clearSessionCookie(res, req);
+      }
+      res.status(401).json({
+        error: 'セッションの有効期限が切れました。再度ログインしてください。',
+        code: 'SESSION_EXPIRED'
+      });
       return;
     }
     req.auth = auth;

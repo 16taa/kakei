@@ -218,6 +218,13 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18 }) => {
           <path d="m5 12 5 5L20 7" />
         </svg>
       );
+    case 'clock':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      );
     default:
       return (
         <svg {...common}>

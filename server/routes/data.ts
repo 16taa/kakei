@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
 import type { DatabaseSync } from 'node:sqlite';
-import { requireAuth } from '../auth.js';
+import { getSessionIdleConfig, requireAuth } from '../auth.js';
 import {
   getCategoriesForUser,
   getJstNowIso,
@@ -86,7 +86,8 @@ export function createDataRouter(db: DatabaseSync) {
       transactions,
       recurringTemplates,
       settings: gemini,
-      syncedAt: getJstNowIso()
+      syncedAt: getJstNowIso(),
+      sessionConfig: getSessionIdleConfig()
     });
   });
 

@@ -4,9 +4,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   clearSessionCookie,
   createSession,
+  getSessionIdleConfig,
   hashPassword,
+  parseCookies,
   requireAuth,
   resolveSession,
+  SESSION_COOKIE_NAME,
   setSessionCookie,
   verifyPassword
 } from '../auth.js';
@@ -41,9 +44,14 @@ export function createAuthRouter(db: DatabaseSync) {
     const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get() as { cnt?: unknown };
     const initialized = Number(countRow?.cnt || 0) > 0;
     const auth = resolveSession(db, req);
+    const sessionConfig = getSessionIdleConfig();
 
     if (!auth) {
-      res.json({ initialized, authenticated: false });
+      const cookies = parseCookies(req.headers.cookie);
+      if (cookies[SESSION_COOKIE_NAME]) {
+        clearSessionCookie(res, req);
+      }
+      res.json({ initialized, authenticated: false, sessionConfig });
       return;
     }
 
@@ -54,7 +62,8 @@ export function createAuthRouter(db: DatabaseSync) {
         id: auth.userId,
         email: auth.email,
         displayName: auth.displayName
-      }
+      },
+      sessionConfig
     });
   });
 
@@ -138,6 +147,24 @@ export function createAuthRouter(db: DatabaseSync) {
     });
   });
 
+  router.post('/keepalive', (req, res) => {
+    const auth = resolveSession(db, req, { forceTouch: true });
+    if (!auth) {
+      clearSessionCookie(res, req);
+      res.status(401).json({
+        error: 'セッションの有効期限が切れました。再度ログインしてください。',
+        code: 'SESSION_EXPIRED'
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      lastSeenAt: new Date().toISOString(),
+      sessionConfig: getSessionIdleConfig()
+    });
+  });
+
   router.post('/logout', (req, res) => {
     const auth = resolveSession(db, req);
     if (auth) {
@@ -150,7 +177,13 @@ export function createAuthRouter(db: DatabaseSync) {
   router.get('/sessions', authGuard, (req, res) => {
     const auth = req.auth!;
     const nowIso = new Date().toISOString();
-    db.prepare(`DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?`).run(auth.userId, nowIso);
+    const { idleTimeoutMs } = getSessionIdleConfig();
+    const idleCutoffIso = new Date(Date.now() - idleTimeoutMs).toISOString();
+    db.prepare(`DELETE FROM sessions WHERE user_id = ? AND (expires_at <= ? OR last_seen_at <= ?)`).run(
+      auth.userId,
+      nowIso,
+      idleCutoffIso
+    );
 
     const rows = db
       .prepare(`
