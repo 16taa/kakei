@@ -179,8 +179,8 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 EOF
 
-# Install container-side convenience updater in /usr/bin so pct exec / pct enter find it in default PATH
-cat > /usr/bin/kakei-update <<'EOF'
+# Install container-side convenience updater in /usr/bin as 'update'
+cat > /usr/bin/update <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
@@ -192,8 +192,8 @@ if [[ -d /opt/kakei/.git ]]; then
 fi
 exec bash /opt/kakei/deploy/install-kakei.sh --update "$@"
 EOF
-chmod +x /usr/bin/kakei-update
-ln -sf /usr/bin/kakei-update /usr/local/bin/kakei-update
+chmod +x /usr/bin/update
+rm -f /usr/bin/kakei-update /usr/local/bin/kakei-update
 
 systemctl daemon-reload
 systemctl enable kakei.service >/dev/null 2>&1

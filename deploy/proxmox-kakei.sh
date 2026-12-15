@@ -419,7 +419,7 @@ pct create "${CTID}" "${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE_NAME}" \
   -unprivileged "${UNPRIVILEGED}" \
   -features "nesting=1" \
   -onboot 1 \
-  -tags "${NSAPP};community-script" >/dev/null
+  -tags "self-script" >/dev/null
 CREATED_CTID="${CTID}"
 msg_ok "LXC コンテナ ${CTID} を作成しました"
 
@@ -498,7 +498,7 @@ if [[ -n "${CONTAINER_IP}" ]]; then
 fi
 echo -e "  ${INFO} SQLite DB      : /opt/kakei/data/kakei.db"
 echo -e "  ${INFO} 環境変数設定   : /opt/kakei/.env"
-echo -e "  ${INFO} アップデート   : pct exec ${CTID} -- kakei-update"
+echo -e "  ${INFO} アップデート   : pct exec ${CTID} -- update"
 echo -e "  ${INFO} Tailscale      : 未導入（/dev/net/tun 設定=${ENABLE_TUN}）"
 echo -e "                   導入後にコンテナ内で 'tailscale serve --bg ${APP_PORT}' を実行してください。"
 echo -e "${GN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${CL}"

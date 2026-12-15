@@ -32,7 +32,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/16taa/kakei/main/deploy/
 NON_INTERACTIVE=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/16taa/kakei/main/deploy/proxmox-kakei.sh)"
 ```
 
-- **コンテナ作成後のアップデート**：コンテナ内で `kakei-update` を実行（またはホストから `pct exec <CTID> -- kakei-update`）すると、`data/kakei.db` を自動バックアップした上で GitHub（`16taa/kakei`）から最新版を取得し、再ビルド＆再起動します。
+- **コンテナ作成後のアップデート**：コンテナ内で `update` を実行（またはホストから `pct exec <CTID> -- update`）すると、`data/kakei.db` を自動バックアップした上で GitHub（`16taa/kakei`）から最新版を取得し、再ビルド＆再起動します。
 - **HTTPS 化（後から Tailscale を導入する場合）**：コンテナへ Tailscale を導入したあと、`tailscale serve --bg 3000` を実行するとスマホのカメラ機能が有効になります。
 
 ---
