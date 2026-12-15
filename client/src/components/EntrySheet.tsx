@@ -1,6 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Category, PaymentMethodId, Transaction, TxType } from '../types';
-import { getTodayJst, getYesterdayJst, getTintClassForToken, PAYMENT_METHODS } from '../utils';
+import {
+  getTodayJst,
+  getYesterdayJst,
+  getTintClassForToken,
+  parsePastedAmount,
+  PAYMENT_METHODS
+} from '../utils';
 import { Icon } from './Icons';
 
 export interface EntryDraft {
@@ -55,6 +61,7 @@ export const EntrySheet: React.FC<EntrySheetProps> = ({
   onSave,
   onDelete
 }) => {
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
   const [type, setType] = useState<TxType>(initialDraft.type);
   const [amountStr, setAmountStr] = useState(initialDraft.amountStr);
   const [categoryId, setCategoryId] = useState(initialDraft.categoryId);
@@ -79,6 +86,7 @@ export const EntrySheet: React.FC<EntrySheetProps> = ({
   }, [open, initialDraft]);
 
   const applyKey = (key: string) => {
+    setErrorMsg(null);
     setAmountStr(prev => {
       let cur = prev || '0';
       if (key === 'clear') cur = '0';
@@ -88,6 +96,59 @@ export const EntrySheet: React.FC<EntrySheetProps> = ({
       else if (/^[0-9]$/.test(key)) cur = cur === '0' ? key : cur + key;
       return cur.length > 8 ? cur.slice(0, 8) : cur;
     });
+  };
+
+  const applyPastedText = (text: string): boolean => {
+    const parsed = parsePastedAmount(text);
+    if (parsed === null) {
+      setErrorMsg('貼り付けた内容から金額を読み取れませんでした。');
+      return false;
+    }
+    setAmountStr(parsed);
+    setErrorMsg(null);
+    return true;
+  };
+
+  const handleAmountInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    if (!val.replace(/[¥￥,\s]/g, '')) {
+      setAmountStr('0');
+      setErrorMsg(null);
+      return;
+    }
+    const parsed = parsePastedAmount(val);
+    if (parsed !== null) {
+      setAmountStr(parsed);
+      setErrorMsg(null);
+    }
+  };
+
+  const handleAmountPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text');
+    if (!text) return;
+    e.preventDefault();
+    applyPastedText(text);
+  };
+
+  const handlePasteButton = async () => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        amountInputRef.current?.focus();
+        amountInputRef.current?.select();
+        setErrorMsg('金額欄を長押し、または Ctrl+V / ⌘V で貼り付けてください。');
+        return;
+      }
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setErrorMsg('クリップボードにテキストがありません。');
+        return;
+      }
+      applyPastedText(text);
+    } catch {
+      amountInputRef.current?.focus();
+      amountInputRef.current?.select();
+      setErrorMsg('クリップボードの読み取りが許可されませんでした。金額欄で直接貼り付けてください。');
+    }
   };
 
   const handleSave = async () => {
@@ -123,6 +184,7 @@ export const EntrySheet: React.FC<EntrySheetProps> = ({
         onClose();
         return;
       }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase() || '';
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
       if (/^[0-9]$/.test(e.key)) {
@@ -136,8 +198,22 @@ export const EntrySheet: React.FC<EntrySheetProps> = ({
         void handleSave();
       }
     };
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target === amountInputRef.current) return;
+      const tag = target?.tagName?.toLowerCase() || '';
+      if (tag === 'input' || tag === 'select' || tag === 'textarea' || target?.isContentEditable) return;
+      const text = e.clipboardData?.getData('text') || '';
+      if (!text) return;
+      e.preventDefault();
+      applyPastedText(text);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onWindowPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onWindowPaste);
+    };
   });
 
   if (!open) return null;
@@ -205,15 +281,45 @@ export const EntrySheet: React.FC<EntrySheetProps> = ({
           </div>
         </div>
 
-        <div className="surface-subtle row-between" style={{ padding: '12px 16px', alignItems: 'baseline' }}>
-          <span className="text-xs text-muted">金額</span>
-          <div
-            id="entry-amount-display"
-            className="text-3xl font-bold num"
-            style={{ color: type === 'income' ? 'var(--success)' : 'var(--foreground)' }}
-          >
-            ¥{formattedAmt}
+        <div
+          className="surface-subtle amount-box row-between"
+          style={{ padding: '10px 14px', alignItems: 'center', gap: 10 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <span className="text-xs text-muted font-semibold">金額</span>
+            <button
+              type="button"
+              onClick={() => void handlePasteButton()}
+              className="btn-secondary text-xs"
+              style={{ padding: '4px 9px', borderRadius: 8 }}
+              title="クリップボードから金額を貼り付け"
+              aria-label="クリップボードから金額を貼り付け"
+            >
+              <Icon name="clipboard" size={13} /> 貼付
+            </button>
           </div>
+          <input
+            ref={amountInputRef}
+            id="entry-amount-display"
+            type="text"
+            inputMode="numeric"
+            value={`¥${formattedAmt}`}
+            onChange={handleAmountInputChange}
+            onPaste={handleAmountPaste}
+            onFocus={e => e.currentTarget.select()}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleSave();
+              }
+            }}
+            aria-label="金額"
+            className="amount-inline-input font-bold num"
+            style={{
+              flex: 1,
+              color: type === 'income' ? 'var(--success)' : 'var(--foreground)'
+            }}
+          />
         </div>
 
         <div className="keypad-grid">

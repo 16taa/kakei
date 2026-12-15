@@ -5,6 +5,7 @@ import { getSessionIdleConfig } from '../server/auth.js';
 import { createApp } from '../server/index.js';
 import { openDatabase, seedDefaultUserData, getCategoriesForUser } from '../server/db.js';
 import { parseRakutenCsv } from '../server/rakutenCsv.js';
+import { parsePastedAmount } from '../client/src/utils.ts';
 
 function startTestServer() {
   const { app, db } = createApp({ dbPath: ':memory:' });
@@ -461,4 +462,18 @@ test('Session idle timeout defaults to 30m/1m warning, keepalive extends, and in
     if (prevMins === undefined) delete process.env.SESSION_IDLE_MINUTES;
     else process.env.SESSION_IDLE_MINUTES = prevMins;
   }
+});
+
+test('parsePastedAmount handles yen symbols, commas, full-width digits, decimals, and rejects non-numeric text', () => {
+  assert.equal(parsePastedAmount('1580'), '1580');
+  assert.equal(parsePastedAmount('1,580'), '1580');
+  assert.equal(parsePastedAmount('¥1,580'), '1580');
+  assert.equal(parsePastedAmount('￥１，５８０円'), '1580');
+  assert.equal(parsePastedAmount('-3,480'), '3480');
+  assert.equal(parsePastedAmount('1,280.00'), '1280');
+  assert.equal(parsePastedAmount('2026/12/15 合計 ¥2,450 (税込)'), '2450');
+  assert.equal(parsePastedAmount('合計 3,200円'), '3200');
+  assert.equal(parsePastedAmount('1234567890'), '12345678');
+  assert.equal(parsePastedAmount('abc'), null);
+  assert.equal(parsePastedAmount('   '), null);
 });

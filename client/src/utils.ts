@@ -166,6 +166,24 @@ export function sourceLabel(source: string): string | null {
   return null;
 }
 
+export function parsePastedAmount(raw: string): string | null {
+  const normalized = raw.normalize('NFKC').trim();
+  if (!normalized) return null;
+
+  const currencyMatch =
+    normalized.match(/[¥￥]\s*[-+▲△]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)/) ||
+    normalized.match(/([0-9][0-9,]*(?:\.[0-9]+)?)\s*円/);
+  const match = currencyMatch || normalized.match(/([0-9][0-9,]*(?:\.[0-9]+)?)/);
+  if (!match) return null;
+
+  const numStr = match[1].replace(/,/g, '');
+  const parsed = Math.floor(Number(numStr));
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+
+  const digits = String(parsed);
+  return digits.length > 8 ? digits.slice(0, 8) : digits;
+}
+
 export async function compressReceiptImage(file: File): Promise<{ mimeType: string; imageBase64: string; previewUrl: string }> {
   const objectUrl = URL.createObjectURL(file);
   try {
