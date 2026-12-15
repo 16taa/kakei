@@ -142,6 +142,7 @@ DATA_DIR=${APP_DIR}/data
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.8-flash
 SESSION_TTL_DAYS=30
+SESSION_IDLE_MINUTES=30
 EOF
   msg_ok ".env を作成しました"
 else
@@ -178,13 +179,21 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 EOF
 
-# Install container-side convenience updater (like community-scripts update command)
-cat > /usr/local/bin/kakei-update <<'EOF'
+# Install container-side convenience updater in /usr/bin so pct exec / pct enter find it in default PATH
+cat > /usr/bin/kakei-update <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+export LC_ALL=C.UTF-8
+export LANG=C.UTF-8
+unset LANGUAGE || true
+if [[ -d /opt/kakei/.git ]]; then
+  git -c safe.directory=/opt/kakei -C /opt/kakei pull --ff-only
+fi
 exec bash /opt/kakei/deploy/install-kakei.sh --update "$@"
 EOF
-chmod +x /usr/local/bin/kakei-update
+chmod +x /usr/bin/kakei-update
+ln -sf /usr/bin/kakei-update /usr/local/bin/kakei-update
 
 systemctl daemon-reload
 systemctl enable kakei.service >/dev/null 2>&1
